@@ -1,4 +1,5 @@
 import path from 'node:path';
+import fs from 'node:fs';
 import {
   app,
   BrowserWindow,
@@ -76,8 +77,40 @@ function createWindow(): void {
     },
   });
 
-  mainWindow.once('ready-to-show', () => mainWindow?.show());
+  const showFallback = setTimeout(() => {
+    if (mainWindow && !mainWindow.isVisible()) mainWindow.show();
+  }, 4000);
+  mainWindow.once('ready-to-show', () => {
+    clearTimeout(showFallback);
+    mainWindow?.show();
+  });
+  mainWindow.webContents.on('did-fail-load', (_event, code, description, url) => {
+    process.stderr.write(`Renderer failed to load ${url}: ${description} (${code})\n`);
+  });
+  if (process.env.NERO_DESKTOP_CAPTURE) {
+    mainWindow.webContents.once('did-finish-load', () => {
+      setTimeout(() => {
+        void (async () => {
+          try {
+            const target = process.env.NERO_DESKTOP_CAPTURE as string;
+            const text = (await mainWindow?.webContents.executeJavaScript(
+              'document.body.innerText',
+            )) as string | undefined;
+            process.stdout.write(`BODY>>>\n${text ?? ''}\n<<<BODY\n`);
+            const image = await mainWindow?.webContents.capturePage();
+            if (image) fs.writeFileSync(target, image.toPNG());
+            process.stdout.write(`CAPTURED ${target}\n`);
+          } catch (error) {
+            process.stderr.write(`CAPTURE FAILED ${error instanceof Error ? error.message : String(error)}\n`);
+          } finally {
+            app.exit(0);
+          }
+        })();
+      }, 2500);
+    });
+  }
   mainWindow.on('closed', () => {
+    clearTimeout(showFallback);
     mainWindow = null;
     denyAllApprovals();
   });
