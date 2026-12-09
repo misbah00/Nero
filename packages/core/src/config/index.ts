@@ -11,6 +11,7 @@ export const DEFAULT_MODELS: Record<string, string> = {
   anthropic: 'claude-sonnet-4-5',
   google: 'gemini-2.5-flash',
   openrouter: 'anthropic/claude-sonnet-4.5',
+  '9router': 'auto',
   ollama: 'qwen2.5-coder:7b',
   lmstudio: 'local-model',
   custom: 'local-model',
@@ -35,6 +36,7 @@ export function defaultConfig(): NeroConfig {
         model: DEFAULT_MODELS.google,
       },
       openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: DEFAULT_MODELS.openrouter },
+      '9router': { baseUrl: 'http://localhost:20128/v1', model: DEFAULT_MODELS['9router'] },
       ollama: { baseUrl: 'http://localhost:11434/v1', model: DEFAULT_MODELS.ollama },
       lmstudio: { baseUrl: 'http://localhost:1234/v1', model: DEFAULT_MODELS.lmstudio },
     },
@@ -238,6 +240,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     ['GOOGLE_API_KEY', 'google'],
     ['GEMINI_API_KEY', 'google'],
     ['OPENROUTER_API_KEY', 'openrouter'],
+    ['NINE_ROUTER_API_KEY', '9router'],
     ['CUSTOM_API_KEY', 'custom'],
   ];
   for (const [envKey, provider] of keys) {
@@ -249,6 +252,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     ['ANTHROPIC_BASE_URL', 'anthropic'],
     ['GOOGLE_BASE_URL', 'google'],
     ['OPENROUTER_BASE_URL', 'openrouter'],
+    ['NINE_ROUTER_BASE_URL', '9router'],
     ['OLLAMA_BASE_URL', 'ollama'],
     ['LMSTUDIO_BASE_URL', 'lmstudio'],
     ['CUSTOM_BASE_URL', 'custom'],

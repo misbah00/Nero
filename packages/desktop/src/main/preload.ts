@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { Mode } from '@nero/core';
+import type { GeneralSettingsPatch, Mode, ProviderSettings } from '@nero/core';
 import { IPC } from '../shared/ipc';
 import type {
   ApprovalEnvelope,
@@ -15,6 +15,10 @@ const bridge: NeroBridge = {
   config: () => ipcRenderer.invoke(IPC.config),
   setModel: (selection: string) => ipcRenderer.invoke(IPC.setModel, selection),
   setDefaultMode: (mode: Mode) => ipcRenderer.invoke(IPC.setDefaultMode, mode),
+  updateGeneralSettings: (patch: GeneralSettingsPatch) =>
+    ipcRenderer.invoke(IPC.updateGeneralSettings, patch),
+  updateProviderSettings: (id: string, settings: ProviderSettings) =>
+    ipcRenderer.invoke(IPC.updateProviderSettings, id, settings),
 
   sessions: {
     list: (limit?: number) => ipcRenderer.invoke(IPC.sessionsList, limit),

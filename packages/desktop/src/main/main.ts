@@ -15,7 +15,9 @@ import {
   newId,
   truncate,
   type ApprovalRequest,
+  type GeneralSettingsPatch,
   type Mode,
+  type ProviderSettings,
   type Schedule,
   type ScheduleNotifier,
 } from '@nero/core';
@@ -165,6 +167,13 @@ function registerIpc(): void {
     if (!selected) throw new Error('Invalid mode.');
     ensureEngine().setDefaultMode(selected);
     return selected;
+  });
+
+  ipcMain.handle(IPC.updateGeneralSettings, (_event, patch: GeneralSettingsPatch) => {
+    ensureEngine().updateGeneralSettings(patch);
+  });
+  ipcMain.handle(IPC.updateProviderSettings, (_event, id: string, settings: ProviderSettings) => {
+    ensureEngine().updateProviderSettings(id, settings);
   });
 
   ipcMain.handle(IPC.sessionsList, (_event, limit?: number) =>

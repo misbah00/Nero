@@ -47,6 +47,14 @@ export const PROVIDER_CATALOG: CatalogProvider[] = [
     ],
   },
   {
+    id: '9router',
+    label: '9Router',
+    requiresApiKey: true,
+    local: false,
+    description: 'Smart routing and failover across providers.',
+    models: ['auto', 'kr/claude-sonnet-4.5', 'cc/claude-opus-4-7', 'oc/gpt-4o'],
+  },
+  {
     id: 'ollama',
     label: 'Ollama (local)',
     requiresApiKey: false,

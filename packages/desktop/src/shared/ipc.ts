@@ -2,11 +2,13 @@ import type {
   AgentEvent,
   ApprovalRequest,
   EngineStatus,
+  GeneralSettingsPatch,
   MemoryEntry,
   MemoryKind,
   Mode,
   NeroConfig,
   ProviderInfo,
+  ProviderSettings,
   Schedule,
   Session,
   Skill,
@@ -19,6 +21,8 @@ export const IPC = {
   config: 'nero:config',
   setModel: 'nero:model:set',
   setDefaultMode: 'nero:mode:set',
+  updateGeneralSettings: 'nero:config:general',
+  updateProviderSettings: 'nero:config:provider',
   sessionsList: 'nero:sessions:list',
   sessionsCreate: 'nero:sessions:create',
   sessionsMessages: 'nero:sessions:messages',
@@ -103,6 +107,8 @@ export interface NeroBridge {
   config(): Promise<NeroConfig>;
   setModel(selection: string): Promise<{ provider: string; model: string }>;
   setDefaultMode(mode: Mode): Promise<Mode>;
+  updateGeneralSettings(patch: GeneralSettingsPatch): Promise<void>;
+  updateProviderSettings(id: string, settings: ProviderSettings): Promise<void>;
 
   sessions: {
     list(limit?: number): Promise<Session[]>;

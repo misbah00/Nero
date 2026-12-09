@@ -121,6 +121,13 @@ export function App(): React.ReactElement {
   const refreshStatus = useCallback(async () => {
     const next = await window.nero.status();
     setStatus(next);
+    try {
+      setConfig(await window.nero.config());
+    } catch {
+      // Config refresh is best-effort; status is the source of truth for chips.
+    }
+    setModelState(next.model);
+    modelRef.current = next.model;
   }, []);
 
   const refreshSessions = useCallback(async () => {
@@ -520,6 +527,20 @@ export function App(): React.ReactElement {
               config={config}
               onModel={(value) => void changeModel(value)}
               onReveal={(target) => void window.nero.revealPath(target)}
+              onUpdateGeneral={async (patch) => {
+                await window.nero.updateGeneralSettings(patch);
+                await refreshStatus();
+                if (patch.mode) {
+                  setModeState(patch.mode);
+                  modeRef.current = patch.mode;
+                }
+                toast('Settings saved.');
+              }}
+              onUpdateProvider={async (id, settings) => {
+                await window.nero.updateProviderSettings(id, settings);
+                await refreshStatus();
+                toast(`Provider ${id} saved.`);
+              }}
             />
           ) : null}
         </div>

@@ -68,6 +68,16 @@ export interface ProviderSettings {
   headers?: Record<string, string>;
 }
 
+/** Partial general-settings patch accepted by engines/UIs (desktop Settings, CLI). */
+export interface GeneralSettingsPatch {
+  mode?: Mode;
+  temperature?: number;
+  maxTokens?: number;
+  maxSteps?: number;
+  showReasoning?: boolean;
+  autoCaptureMemory?: boolean;
+}
+
 export interface MemorySettings {
   enabled: boolean;
   autoCapture: boolean;

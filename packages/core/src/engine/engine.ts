@@ -16,7 +16,13 @@ import type {
   StoredMessage,
   UserModel,
 } from '../types.js';
-import { loadConfig, persistConfigPatch, redactConfig, type LoadedConfig } from '../config/index.js';
+import {
+  loadConfig,
+  persistConfigPatch,
+  redactConfig,
+  type LoadedConfig,
+  LOCAL_PROVIDERS,
+} from '../config/index.js';
 import { createLogger, type Logger } from '../util/logger.js';
 import { NeroDatabase } from '../storage/database.js';
 import { SessionStore } from '../storage/sessions.js';
@@ -30,18 +36,23 @@ import { LearningService } from '../memory/learning.js';
 import { SkillsService } from '../skills/skills-service.js';
 import { Agent, type RunCompletion } from '../agent/agent.js';
 import { ToolRegistry } from '../tools/index.js';
-import { createEmbeddingProvider, createProvider, parseModelSelection, formatModelSelection, PROVIDER_CATALOG } from '../providers/index.js';
-import { ConfiguredNotifier, parseScheduleFromText, type ParsedSchedule } from '../scheduler/natural-language.js';
 import {
-  nextRunFor,
-  ScheduleRunner,
-  type ScheduleNotifier,
-  validateCron,
-} from '../scheduler/runner.js';
+  createEmbeddingProvider,
+  createProvider,
+  parseModelSelection,
+  formatModelSelection,
+  PROVIDER_CATALOG,
+} from '../providers/index.js';
+import {
+  ConfiguredNotifier,
+  parseScheduleFromText,
+  type ParsedSchedule,
+} from '../scheduler/natural-language.js';
+import { nextRunFor, ScheduleRunner, type ScheduleNotifier, validateCron } from '../scheduler/runner.js';
 import { resolveNeroPaths, type NeroPaths } from '../util/paths.js';
 import { titleFromPrompt } from '../util/text.js';
 import type { ScheduleToolApi } from '../tools/types.js';
-import type { AgentUsage } from '../types.js';
+import type { AgentUsage, GeneralSettingsPatch, ProviderSettings } from '../types.js';
 
 export interface NeroEngineOptions {
   home?: string;
@@ -281,6 +292,24 @@ export class NeroEngine {
   setDefaultMode(mode: Mode): void {
     this.config.mode = mode;
     persistConfigPatch(this.paths, { mode });
+  }
+
+  updateGeneralSettings(patch: GeneralSettingsPatch): void {
+    this.config.mode = patch.mode ?? this.config.mode;
+    this.config.temperature = patch.temperature ?? this.config.temperature;
+    this.config.maxTokens = patch.maxTokens ?? this.config.maxTokens;
+    this.config.maxSteps = patch.maxSteps ?? this.config.maxSteps;
+    this.config.ui.showReasoning = patch.showReasoning ?? this.config.ui.showReasoning;
+    this.config.memory.autoCapture = patch.autoCaptureMemory ?? this.config.memory.autoCapture;
+    persistConfigPatch(this.paths, patch);
+  }
+
+  updateProviderSettings(id: string, settings: ProviderSettings): void {
+    const existing = this.config.providers[id] ?? {};
+    this.config.providers[id] = { ...existing, ...settings };
+    persistConfigPatch(this.paths, { providers: { [id]: this.config.providers[id] } });
+    this.providerCache.delete(id);
+    this.configureEmbeddings();
   }
 
   createSession(options: { title?: string; mode?: Mode; workspace?: string; id?: string } = {}): Session {
