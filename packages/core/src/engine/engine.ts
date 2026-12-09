@@ -39,9 +39,11 @@ import { ToolRegistry } from '../tools/index.js';
 import {
   createEmbeddingProvider,
   createProvider,
+  listOpenAICompatibleModels,
   parseModelSelection,
   formatModelSelection,
   PROVIDER_CATALOG,
+  suggestedModels,
 } from '../providers/index.js';
 import {
   ConfiguredNotifier,
@@ -310,6 +312,27 @@ export class NeroEngine {
     persistConfigPatch(this.paths, { providers: { [id]: this.config.providers[id] } });
     this.providerCache.delete(id);
     this.configureEmbeddings();
+  }
+
+  /**
+   * Fetch the live model list for a provider (e.g. 9Router combos/models from
+   * GET /v1/models). Pass baseUrl/apiKey overrides to probe unsaved GUI drafts.
+   * Anthropic/Google fall back to the built-in catalog.
+   */
+  async listProviderModels(
+    id: string,
+    overrides?: { baseUrl?: string; apiKey?: string },
+  ): Promise<string[]> {
+    const settings = this.config.providers[id];
+    const baseUrl = overrides?.baseUrl?.trim() || settings?.baseUrl;
+    if (!baseUrl) {
+      throw new Error(`Provider "${id}" has no base URL configured.`);
+    }
+    if (id === 'anthropic' || id === 'google' || id === 'gemini') {
+      return suggestedModels(id === 'gemini' ? 'google' : id);
+    }
+    const apiKey = overrides?.apiKey?.trim() || settings?.apiKey;
+    return listOpenAICompatibleModels(baseUrl, apiKey, settings?.headers ?? {});
   }
 
   createSession(options: { title?: string; mode?: Mode; workspace?: string; id?: string } = {}): Session {

@@ -541,6 +541,9 @@ export function App(): React.ReactElement {
                 await refreshStatus();
                 toast(`Provider ${id} saved.`);
               }}
+              onFetchModels={async (id, overrides) => {
+                return window.nero.listProviderModels(id, overrides);
+              }}
             />
           ) : null}
         </div>

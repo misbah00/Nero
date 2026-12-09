@@ -23,6 +23,7 @@ export const IPC = {
   setDefaultMode: 'nero:mode:set',
   updateGeneralSettings: 'nero:config:general',
   updateProviderSettings: 'nero:config:provider',
+  listProviderModels: 'nero:provider:models',
   sessionsList: 'nero:sessions:list',
   sessionsCreate: 'nero:sessions:create',
   sessionsMessages: 'nero:sessions:messages',
@@ -109,6 +110,7 @@ export interface NeroBridge {
   setDefaultMode(mode: Mode): Promise<Mode>;
   updateGeneralSettings(patch: GeneralSettingsPatch): Promise<void>;
   updateProviderSettings(id: string, settings: ProviderSettings): Promise<void>;
+  listProviderModels(id: string, overrides?: { baseUrl?: string; apiKey?: string }): Promise<string[]>;
 
   sessions: {
     list(limit?: number): Promise<Session[]>;

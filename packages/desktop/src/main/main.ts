@@ -175,6 +175,12 @@ function registerIpc(): void {
   ipcMain.handle(IPC.updateProviderSettings, (_event, id: string, settings: ProviderSettings) => {
     ensureEngine().updateProviderSettings(id, settings);
   });
+  ipcMain.handle(
+    IPC.listProviderModels,
+    (_event, id: string, overrides?: { baseUrl?: string; apiKey?: string }) => {
+      return ensureEngine().listProviderModels(id, overrides);
+    },
+  );
 
   ipcMain.handle(IPC.sessionsList, (_event, limit?: number) =>
     ensureEngine().listSessions({ limit: typeof limit === 'number' ? limit : 50 }),

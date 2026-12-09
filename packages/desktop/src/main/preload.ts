@@ -19,6 +19,8 @@ const bridge: NeroBridge = {
     ipcRenderer.invoke(IPC.updateGeneralSettings, patch),
   updateProviderSettings: (id: string, settings: ProviderSettings) =>
     ipcRenderer.invoke(IPC.updateProviderSettings, id, settings),
+  listProviderModels: (id: string, overrides?: { baseUrl?: string; apiKey?: string }) =>
+    ipcRenderer.invoke(IPC.listProviderModels, id, overrides),
 
   sessions: {
     list: (limit?: number) => ipcRenderer.invoke(IPC.sessionsList, limit),

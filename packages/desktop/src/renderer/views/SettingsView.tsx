@@ -259,7 +259,27 @@ export function SettingsView(props: {
                     </label>
                     <label>
                       Default model
-                      <input value={draft.model} onChange={(e) => updateDraft(provider.id, { model: e.target.value })} placeholder={provider.suggestedModels[0] ?? 'model-id'} />
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <input value={draft.model} onChange={(e) => updateDraft(provider.id, { model: e.target.value })} placeholder={provider.suggestedModels[0] ?? 'model-id'} />
+                        <button
+                          className="button small ghost"
+                          disabled={busyId === `fetch-${provider.id}`}
+                          onClick={async () => {
+                            setBusyId(`fetch-${provider.id}`);
+                            try {
+                              const models = await props.onFetchModels(provider.id, { baseUrl: draft.baseUrl, apiKey: draft.apiKey });
+                              updateDraft(provider.id, { model: models[0] });
+                              setNotice(`Fetched ${models.length} models.`);
+                            } catch (error) {
+                              setNotice(String(error));
+                            } finally {
+                              setBusyId('');
+                            }
+                          }}
+                        >
+                          Fetch
+                        </button>
+                      </div>
                     </label>
                     <label>
                       API key {hasSavedKey ? '(saved — blank keeps it)' : '(from .env if set)'}
