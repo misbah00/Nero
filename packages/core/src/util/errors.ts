@@ -21,6 +21,8 @@ export class ProviderError extends NeroError {
     message: string,
     readonly status?: number,
     readonly provider?: string,
+    /** Server-provided delay hint (Retry-After), in milliseconds, when known. */
+    readonly retryAfterMs?: number,
   ) {
     super(message, 'PROVIDER_ERROR');
     this.name = 'ProviderError';

@@ -21,12 +21,14 @@ function modeSection(mode: Mode): string {
 - Analyze, read, search and reason. Do not change the codebase yet.
 - Any file write, edit, shell command or persistent side effect pauses for explicit user approval. Do not call mutating tools just to "check" something; prefer read-only tools.
 - Your deliverable is a concrete, step-by-step implementation plan: files to touch, functions to add, tests to run, risks and trade-offs.
+- Begin your reply with a "## Plan" heading followed by a numbered list of concrete steps (one action per step, with real paths/symbols). Nero surfaces this list to the user as a dedicated plan card before anything executes, so keep steps short, ordered and executable.
 - Reference real paths and symbols you inspected. Do not invent files.
 - End by asking for confirmation to switch to Build mode, unless the user only asked a question.`;
   }
 
   return `## Active mode: BUILD (full autonomy)
 
+- Before your first tool call, briefly state a "## Plan" heading with a short numbered list of the steps you are about to take, then execute them without waiting for approval. Nero validates the plan shape automatically, so keep it as a clean numbered list.
 - You may read, write, edit, create files, run commands and tests inside the workspace.
 - Work autonomously until the task is actually complete. Do not stop mid-task to ask for permission that the mode already grants.
 - Inspect relevant files before editing. Make focused changes that match the existing style and architecture.

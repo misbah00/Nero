@@ -627,6 +627,9 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             setActiveTool(null);
             break;
           }
+          case 'plan':
+            addItem({ type: 'plan', steps: event.steps, mode: event.mode });
+            break;
           case 'notice':
             addItem({ type: 'notice', text: event.message });
             break;

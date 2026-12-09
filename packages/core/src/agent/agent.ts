@@ -21,6 +21,8 @@ import type { ToolRegistry } from '../tools/index.js';
 import { buildSystemPrompt } from './prompts.js';
 import { readProjectInstructions } from './context.js';
 import { estimateTokens, titleFromPrompt, truncate } from '../util/text.js';
+import { ProviderError } from '../util/errors.js';
+import { isRetryableProviderError, sleepWithSignal } from '../providers/util.js';
 
 export interface RunCompletion {
   sessionId: string;
@@ -86,6 +88,48 @@ function parseToolArguments(call: ToolCall): { args: unknown; error?: string } {
       error: `Invalid JSON arguments for ${call.name}: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
+}
+
+/**
+ * Extract the step list from a model reply containing a `## Plan` section.
+ * Accepts numbered (`1.`) or bullet (`-`) items under the heading and stops at
+ * the next heading. Returns [] when no usable plan (2+ steps) is present.
+ */
+export function extractPlanSteps(text: string): string[] {
+  if (!text?.trim()) return [];
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const steps: string[] = [];
+  let inPlan = false;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    const trimmed = line.trim();
+    if (!inPlan) {
+      const heading = trimmed.match(/^#{1,4}\s+(.*)$/);
+      const title = heading?.[1]?.trim().toLowerCase();
+      const bare = trimmed.replace(/^\*\*|\*\*$/g, '').replace(/:$/, '').trim().toLowerCase();
+      if (title?.startsWith('plan') || bare === 'plan') inPlan = true;
+      continue;
+    }
+
+    // Inside the plan section.
+    if (/^#{1,4}\s+/.test(trimmed)) break;
+    const item = trimmed.match(/^(?:\d+[.)]|[-*+])\s+(.+)$/);
+    if (item?.[1]) {
+      const step = item[1]
+        .replace(/[*_`]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 200);
+      if (step) steps.push(step);
+      if (steps.length >= 12) break;
+      continue;
+    }
+    if (trimmed === '') continue;
+    if (steps.length > 0) break;
+  }
+
+  return steps.length >= 2 ? steps : [];
 }
 
 function truncateMessageForModel(message: ChatMessage): ChatMessage {
@@ -198,7 +242,38 @@ export class Agent {
     this.isScheduled = options.isScheduled ?? false;
   }
 
+  /**
+   * Public entry point. Any failure escaping the run loop (setup, storage,
+   * unexpected bugs) is converted into a logged `error` event instead of a
+   * thrown exception, so async consumers (TUI, gateway, desktop) never crash
+   * on an unhandled rejection mid-stream.
+   */
   async *run(input: string): AsyncGenerator<AgentEvent> {
+    try {
+      yield* this.runInternal(input);
+    } catch (error) {
+      const aborted =
+        this.signal.aborted ||
+        (error instanceof Error && (error.name === 'AbortError' || /abort|cancel/i.test(error.message)));
+      const message = aborted
+        ? 'Cancelled.'
+        : error instanceof Error
+          ? error.message
+          : String(error);
+      try {
+        this.deps.logger.error('Agent run crashed', {
+          sessionId: this.session.id,
+          error: message,
+          cancelled: aborted,
+        });
+      } catch {
+        // Logging must never mask the original failure.
+      }
+      yield { type: 'error', message, sessionId: this.session.id };
+    }
+  }
+
+  private async *runInternal(input: string): AsyncGenerator<AgentEvent> {
     const prompt = input.trim();
     if (!prompt) {
       yield { type: 'error', message: 'Message cannot be empty.' };
@@ -270,6 +345,7 @@ export class Agent {
     this.messages = history;
 
     let successful = false;
+    let planEmitted = false;
     try {
       for (let step = 1; step <= config.maxSteps; step += 1) {
         ensureNotAborted(this.signal);
@@ -296,6 +372,16 @@ export class Agent {
           sessionStore.appendMessage(newSession.id, assistant);
         }
         this.messages.push(assistant);
+
+        // Deep-reasoning transparency: surface the model's step-by-step plan
+        // as a dedicated event before any tool executes this turn.
+        if (!planEmitted && step === 1) {
+          const steps = extractPlanSteps(turn.text);
+          if (steps.length >= 2) {
+            planEmitted = true;
+            yield { type: 'plan', steps, mode: this.mode };
+          }
+        }
 
         if (turn.toolCalls.length === 0) {
           this.finalText = turn.text.trim();
@@ -337,9 +423,21 @@ export class Agent {
               schedules: this.deps.schedules,
               logger,
             };
-            const result = await this.deps.tools.execute(call.name, parsed.args, context);
-            content = result.content;
-            isError = result.isError;
+            try {
+              const result = await this.deps.tools.execute(call.name, parsed.args, context);
+              content = result.content;
+              isError = result.isError;
+            } catch (toolError) {
+              // A crashing tool must degrade to an error tool-result the model
+              // can react to — never abort the whole run.
+              logger.error('Tool execution crashed', {
+                sessionId: newSession.id,
+                tool: call.name,
+                error: toolError instanceof Error ? toolError.message : String(toolError),
+              });
+              content = `Tool "${call.name}" failed: ${toolError instanceof Error ? toolError.message : String(toolError)}`;
+              isError = true;
+            }
           }
 
           this.toolCount += 1;
@@ -431,58 +529,81 @@ export class Agent {
   }
 
   private async *streamTurn(messages: ChatMessage[]): AsyncGenerator<AgentEvent, ChatTurnResult> {
-    let text = '';
-    let reasoning = '';
-    let stopReason = 'stop';
-    let promptTokens = 0;
-    let completionTokens = 0;
-    const toolCalls: ToolCall[] = [];
+    const maxAttempts = 3;
+    let lastError: unknown;
 
-    try {
-      for await (const delta of this.provider.stream({
-        system: this.system,
-        messages,
-        tools: this.deps.tools.definitions(),
-        temperature: this.deps.config.temperature,
-        maxTokens: this.deps.config.maxTokens,
-        signal: this.signal,
-      })) {
-        switch (delta.type) {
-          case 'text':
-            text += delta.text;
-            yield { type: 'text-delta', text: delta.text };
-            break;
-          case 'reasoning':
-            reasoning += delta.text;
-            yield { type: 'reasoning-delta', text: delta.text };
-            break;
-          case 'tool_call':
-            toolCalls.push(delta.toolCall);
-            break;
-          case 'usage':
-            promptTokens += delta.usage.promptTokens;
-            completionTokens += delta.usage.completionTokens;
-            break;
-          case 'done':
-            stopReason = delta.stopReason;
-            break;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (this.signal.aborted) throw abortError();
+      let text = '';
+      let reasoning = '';
+      let stopReason = 'stop';
+      let promptTokens = 0;
+      let completionTokens = 0;
+      const toolCalls: ToolCall[] = [];
+
+      try {
+        for await (const delta of this.provider.stream({
+          system: this.system,
+          messages,
+          tools: this.deps.tools.definitions(),
+          temperature: this.deps.config.temperature,
+          maxTokens: this.deps.config.maxTokens,
+          signal: this.signal,
+        })) {
+          switch (delta.type) {
+            case 'text':
+              text += delta.text;
+              yield { type: 'text-delta', text: delta.text };
+              break;
+            case 'reasoning':
+              reasoning += delta.text;
+              yield { type: 'reasoning-delta', text: delta.text };
+              break;
+            case 'tool_call':
+              toolCalls.push(delta.toolCall);
+              break;
+            case 'usage':
+              promptTokens += delta.usage.promptTokens;
+              completionTokens += delta.usage.completionTokens;
+              break;
+            case 'done':
+              stopReason = delta.stopReason;
+              break;
+          }
         }
-      }
-    } catch (error) {
-      if (text.trim()) {
-        // Preserve a partial response for transcript continuity.
-        this.deps.sessionStore.appendMessage(this.session.id, {
-          role: 'assistant',
-          content: text,
-          toolCalls: undefined,
-          reasoning: reasoning || undefined,
+        return { text, reasoning, toolCalls, stopReason, promptTokens, completionTokens };
+      } catch (error) {
+        lastError = error;
+        if (this.signal.aborted || attempt === maxAttempts - 1 || !isRetryableProviderError(error)) {
+          if (text.trim()) {
+            this.deps.sessionStore.appendMessage(this.session.id, {
+              role: 'assistant',
+              content: text,
+              toolCalls: undefined,
+              reasoning: reasoning || undefined,
+            });
+          }
+          throw error;
+        }
+        // Wipe partial stream for retry to avoid duplicated text in the UI transcript.
+        // The model receives a fresh start for the turn.
+        const delayMs = (attempt + 1) * 1000;
+        this.deps.logger.warn(`Provider stream failed, retrying in ${delayMs}ms...`, {
+          sessionId: this.session.id,
+          attempt: attempt + 1,
+          error: error instanceof Error ? error.message : String(error),
         });
+        await sleepWithSignal(delayMs, this.signal);
       }
-      throw error;
     }
-
-    return { text, reasoning, toolCalls, stopReason, promptTokens, completionTokens };
+    throw lastError;
   }
+}
+
+function abortError(): Error {
+  const error = new Error('Request cancelled.');
+  error.name = 'AbortError';
+  return error;
 }
 
 /** Exposed for tests: rough prompt size estimate. */

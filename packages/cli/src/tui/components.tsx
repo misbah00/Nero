@@ -26,7 +26,14 @@ export interface TuiItemWithStreaming extends TuiItem {
   text: string;
 }
 
-export type StaticItem = TuiItem | TuiItemWithStreaming | ToolItem;
+export interface TuiPlanItem {
+  id: string;
+  type: 'plan';
+  steps: string[];
+  mode: Mode;
+}
+
+export type StaticItem = TuiItem | TuiItemWithStreaming | ToolItem | TuiPlanItem;
 
 export { StepProgress } from './StepProgress.js';
 
@@ -185,6 +192,28 @@ export function ToolCard({ item }: { item: ToolItem }): React.ReactElement {
   );
 }
 
+export function PlanCard({ item }: { item: TuiPlanItem }): React.ReactElement {
+  return (
+    <Box
+      flexDirection="column"
+      marginTop={1}
+      borderStyle="single"
+      borderColor={palette.accentSoft}
+      paddingX={1}
+    >
+      <Text bold color={palette.accent}>
+        PLAN {item.mode.toUpperCase()}
+      </Text>
+      {item.steps.map((step, index) => (
+        <Text key={`step-${index}`}>
+          <Text color={palette.accent}>{`${index + 1}. `}</Text>
+          {step}
+        </Text>
+      ))}
+    </Box>
+  );
+}
+
 export function StaticItemView({ item }: { item: StaticItem }): React.ReactElement | null {
   if (item.type === 'user')
     return <UserMessage text={item.text} streaming={'streaming' in item ? item.streaming : false} />;
@@ -193,6 +222,7 @@ export function StaticItemView({ item }: { item: StaticItem }): React.ReactEleme
   if (item.type === 'notice') return <Notice text={item.text} />;
   if (item.type === 'error') return <ErrorMessage text={item.text} />;
   if (item.type === 'tool') return <ToolCard item={item} />;
+  if (item.type === 'plan') return <PlanCard item={item} />;
   return null;
 }
 

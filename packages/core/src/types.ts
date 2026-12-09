@@ -261,6 +261,8 @@ export type AgentEvent =
     }
   | { type: 'text-delta'; text: string }
   | { type: 'reasoning-delta'; text: string }
+  /** Step-by-step plan extracted from the model's first turn, emitted before any tool runs. */
+  | { type: 'plan'; steps: string[]; mode: Mode }
   | {
       type: 'tool-start';
       id: string;
