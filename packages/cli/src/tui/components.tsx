@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import type { Mode } from '@nero/core';
 import { Markdown, palette } from './Markdown.js';
+import { StreamingCursor } from './StreamingCursor.js';
 
 export interface ToolItem {
   id: string;
@@ -19,7 +20,15 @@ export interface TuiItem {
   text: string;
 }
 
-export type StaticItem = TuiItem | ToolItem;
+export interface TuiItemWithStreaming extends TuiItem {
+  streaming?: boolean;
+  type: 'assistant' | 'user';
+  text: string;
+}
+
+export type StaticItem = TuiItem | TuiItemWithStreaming | ToolItem;
+
+export { StepProgress } from './StepProgress.js';
 
 export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -90,7 +99,7 @@ export function Welcome({ workspace }: { workspace: string }): React.ReactElemen
   );
 }
 
-export function UserMessage({ text }: { text: string }): React.ReactElement {
+export function UserMessage({ text, streaming }: { text: string; streaming?: boolean }): React.ReactElement {
   return (
     <Box marginTop={1} flexDirection="column">
       <Text>
@@ -98,15 +107,18 @@ export function UserMessage({ text }: { text: string }): React.ReactElement {
           ❯{' '}
         </Text>
         <Text bold>{text}</Text>
+        <StreamingCursor show={streaming ?? false} />
       </Text>
     </Box>
   );
 }
 
-export function AssistantMessage({ text }: { text: string }): React.ReactElement {
+export function AssistantMessage({ text, streaming }: { text: string; streaming?: boolean }): React.ReactElement {
+  const isStreaming = streaming ?? false;
   return (
     <Box marginTop={1} flexDirection="column">
-      <Markdown text={text} />
+      <Markdown text={text} streaming={isStreaming} />
+      <StreamingCursor show={isStreaming} />
     </Box>
   );
 }
@@ -174,8 +186,10 @@ export function ToolCard({ item }: { item: ToolItem }): React.ReactElement {
 }
 
 export function StaticItemView({ item }: { item: StaticItem }): React.ReactElement | null {
-  if (item.type === 'user') return <UserMessage text={item.text} />;
-  if (item.type === 'assistant') return <AssistantMessage text={item.text} />;
+  if (item.type === 'user')
+    return <UserMessage text={item.text} streaming={'streaming' in item ? item.streaming : false} />;
+  if (item.type === 'assistant')
+    return <AssistantMessage text={item.text} streaming={'streaming' in item ? item.streaming : false} />;
   if (item.type === 'notice') return <Notice text={item.text} />;
   if (item.type === 'error') return <ErrorMessage text={item.text} />;
   if (item.type === 'tool') return <ToolCard item={item} />;

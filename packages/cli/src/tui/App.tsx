@@ -21,12 +21,14 @@ import {
   PromptInput,
   StaticItemView,
   UserMessage,
+  StepProgress,
   Welcome,
   type StaticItem,
   type DistributiveOmit,
 } from './components.js';
 import { summarizeToolArgs } from '../format.js';
 import { initializeNero } from '../init.js';
+import { calculateStepProgress } from '../util/progress.js';
 
 interface TuiProps {
   engine: NeroEngine;
@@ -143,7 +145,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const [liveReasoning, setLiveReasoning] = useState('');
   const [activeTool, setActiveTool] = useState<{ name: string; args: string } | null>(null);
   const [approval, setApproval] = useState<ApprovalRequest | null>(null);
-  const [usage, setUsage] = useState<{ tokens: number } | null>(null);
+  const [usage, setUsage] = useState<{ tokens: number; steps: number } | null>(null);
   const [exitArmed, setExitArmed] = useState(false);
   const [spinnerFrame, setSpinnerFrame] = useState(0);
 
@@ -629,7 +631,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             addItem({ type: 'notice', text: event.message });
             break;
           case 'usage':
-            setUsage({ tokens: event.usage.totalTokens });
+            setUsage({ tokens: event.usage.totalTokens, steps: event.usage.steps });
             break;
           case 'error': {
             commitLive();
@@ -644,7 +646,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             const hadLiveText = Boolean(liveTextRef.current.trim());
             commitLive();
             if (!hadLiveText && event.content.trim()) addItem({ type: 'assistant', text: event.content });
-            setUsage({ tokens: event.usage.totalTokens });
+            setUsage({ tokens: event.usage.totalTokens, steps: event.usage.steps });
             const latest = engine.getSession(event.sessionId);
             if (latest) {
               sessionRef.current = latest;
@@ -891,8 +893,10 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
 
       {liveText ? (
         <Box marginTop={1} flexDirection="column">
-          <Markdown text={liveText} />
-          <Text color={palette.accent}>▌</Text>
+          <Markdown text={liveText} streaming />
+          <Text color={palette.accent} bold>
+            ▌
+          </Text>
         </Box>
       ) : null}
 
@@ -929,6 +933,16 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
           ) : null}
         </>
       )}
+
+      {usage?.steps && usage.steps > 0 ? (
+        <Box marginTop={1}>
+          <StepProgress
+            current={calculateStepProgress(usage.steps).current}
+            total={calculateStepProgress(usage.steps).total}
+            width={60}
+          />
+        </Box>
+      ) : null}
 
       <HintBar mode={mode} tokens={usage?.tokens} exitArmed={exitArmed} />
     </Box>
