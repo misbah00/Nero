@@ -1,0 +1,68 @@
+import type { ApprovalHandler, ApprovalRequest, Mode, Schedule, SourceInfo, ToolDefinition } from '../types.js';
+import { newId } from '../util/ids.js';
+import type { Logger } from '../util/logger.js';
+import type { MemoryService } from '../memory/memory-service.js';
+import type { UserModelService } from '../memory/user-model-service.js';
+import type { SkillsService } from '../skills/skills-service.js';
+import { ApprovalDeniedError } from '../util/errors.js';
+
+export interface ScheduleToolApi {
+  create(input: {
+    name: string;
+    cron: string;
+    prompt: string;
+    timezone?: string;
+    channel?: string;
+    target?: string;
+    workspace?: string;
+    mode?: Mode;
+  }): Promise<Schedule>;
+  list(): Schedule[];
+  remove(id: string): boolean;
+}
+
+export interface ToolContext {
+  workspace: string;
+  mode: Mode;
+  sessionId: string;
+  source: SourceInfo;
+  signal: AbortSignal;
+  approve: ApprovalHandler;
+  memory: MemoryService;
+  userModel: UserModelService;
+  skills: SkillsService;
+  schedules: ScheduleToolApi;
+  logger: Logger;
+}
+
+export interface ToolResult {
+  content: string;
+  /** Optional structured metadata for UIs. */
+  meta?: Record<string, unknown>;
+}
+
+export interface Tool {
+  definition: ToolDefinition;
+  readOnly: boolean;
+  execute(args: unknown, context: ToolContext): Promise<string | ToolResult>;
+}
+
+export async function requireApproval(
+  context: ToolContext,
+  request: Omit<ApprovalRequest, 'id'>,
+): Promise<void> {
+  if (context.mode === 'build' && request.action !== 'command') return;
+  if (context.mode === 'build' && request.action === 'command' && request.risk !== 'high') return;
+
+  const fullRequest: ApprovalRequest = { id: newId(), ...request };
+  const approved = await context.approve(fullRequest);
+  if (!approved) {
+    throw new ApprovalDeniedError(
+      `The user denied ${request.action}: ${request.summary}. Stay in ${context.mode} mode and ask before retrying.`,
+    );
+  }
+}
+
+export function textResult(content: string, meta?: Record<string, unknown>): ToolResult {
+  return { content, meta };
+}

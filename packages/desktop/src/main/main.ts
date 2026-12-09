@@ -1,0 +1,379 @@
+import path from 'node:path';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  Notification,
+  shell,
+  type IpcMainInvokeEvent,
+} from 'electron';
+import {
+  NeroEngine,
+  newId,
+  truncate,
+  type ApprovalRequest,
+  type Mode,
+  type Schedule,
+  type ScheduleNotifier,
+} from '@nero/core';
+import { IPC } from '../shared/ipc';
+import type {
+  ApprovalEnvelope,
+  ChatEventEnvelope,
+  ChatStartRequest,
+  CreateScheduleRequest,
+  CreateSkillRequest,
+} from '../shared/ipc';
+
+const isDev = Boolean(process.env.NERO_DEV_SERVER) || !app.isPackaged;
+
+let engine: NeroEngine;
+let mainWindow: BrowserWindow | null = null;
+let quitting = false;
+
+const controllers = new Map<string, AbortController>();
+const pendingApprovals = new Map<
+  string,
+  { requestId: string; resolve: (approved: boolean) => void; timer: NodeJS.Timeout }
+>();
+
+class DesktopNotifier implements ScheduleNotifier {
+  async send(schedule: Schedule, text: string): Promise<void> {
+    if (!Notification.isSupported()) return;
+    const notification = new Notification({
+      title: `Nero · ${schedule.name}`,
+      body: truncate(text.replace(/[#*_`>]/g, '').replace(/\s+/g, ' ').trim(), 320),
+      silent: false,
+    });
+    notification.on('click', () => {
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+      }
+    });
+    notification.show();
+  }
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1320,
+    height: 880,
+    minWidth: 960,
+    minHeight: 640,
+    backgroundColor: '#0d0e11',
+    title: 'Nero',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true,
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => mainWindow?.show());
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    denyAllApprovals();
+  });
+
+  const devServer = process.env.NERO_DEV_SERVER;
+  if (devServer) {
+    void mainWindow.loadURL(devServer);
+    if (process.env.NERO_DESKTOP_DEVTOOLS === '1') mainWindow.webContents.openDevTools({ mode: 'detach' });
+  } else {
+    void mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  }
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const devUrl = process.env.NERO_DEV_SERVER;
+    if (devUrl && url.startsWith(devUrl)) return;
+    event.preventDefault();
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+  });
+}
+
+function denyAllApprovals(): void {
+  for (const [id, entry] of pendingApprovals) {
+    clearTimeout(entry.timer);
+    pendingApprovals.delete(id);
+    entry.resolve(false);
+  }
+}
+
+function ensureEngine(): NeroEngine {
+  if (!engine) throw new Error('Nero engine is not ready.');
+  return engine;
+}
+
+function modeOf(value: unknown): Mode | undefined {
+  return value === 'build' || value === 'plan' ? value : undefined;
+}
+
+function registerIpc(): void {
+  ipcMain.handle(IPC.status, () => ensureEngine().getStatus());
+  ipcMain.handle(IPC.config, () => ensureEngine().getRedactedConfig());
+
+  ipcMain.handle(IPC.setModel, async (_event, selection: string) => {
+    const selected = await ensureEngine().setDefaultModel(selection);
+    return selected;
+  });
+  ipcMain.handle(IPC.setDefaultMode, (_event, mode: Mode) => {
+    const selected = modeOf(mode);
+    if (!selected) throw new Error('Invalid mode.');
+    ensureEngine().setDefaultMode(selected);
+    return selected;
+  });
+
+  ipcMain.handle(IPC.sessionsList, (_event, limit?: number) =>
+    ensureEngine().listSessions({ limit: typeof limit === 'number' ? limit : 50 }),
+  );
+  ipcMain.handle(IPC.sessionsCreate, (_event, input?: { title?: string; mode?: Mode }) => {
+    const current = ensureEngine();
+    return current.createSession({
+      title: input?.title,
+      mode: modeOf(input?.mode) ?? current.config.mode,
+      workspace: current.paths.workspace,
+    });
+  });
+  ipcMain.handle(IPC.sessionsMessages, (_event, sessionId: string, limit?: number) => {
+    const current = ensureEngine();
+    const session = current.getSession(sessionId);
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    return {
+      session,
+      messages: current.getMessages(sessionId, typeof limit === 'number' ? limit : 400),
+    };
+  });
+  ipcMain.handle(IPC.sessionsDelete, (_event, sessionId: string) => {
+    ensureEngine().deleteSession(sessionId);
+    return true;
+  });
+  ipcMain.handle(IPC.sessionsMode, (_event, sessionId: string, mode: Mode) => {
+    const selected = modeOf(mode);
+    if (!selected) throw new Error('Invalid mode.');
+    ensureEngine().setSessionMode(sessionId, selected);
+  });
+
+  ipcMain.handle(IPC.chatStart, (event: IpcMainInvokeEvent, request: ChatStartRequest) => {
+    const current = ensureEngine();
+    const sender = event.sender;
+    const controller = new AbortController();
+    controllers.set(request.requestId, controller);
+
+    const approve = (approval: ApprovalRequest): Promise<boolean> =>
+      new Promise<boolean>((resolve) => {
+        if (sender.isDestroyed() || controller.signal.aborted) {
+          resolve(false);
+          return;
+        }
+        const approvalId = newId();
+        const timer = setTimeout(() => {
+          const entry = pendingApprovals.get(approvalId);
+          if (!entry) return;
+          pendingApprovals.delete(approvalId);
+          entry.resolve(false);
+        }, 5 * 60_000);
+        pendingApprovals.set(approvalId, { requestId: request.requestId, resolve, timer });
+        const envelope: ApprovalEnvelope = {
+          approvalId,
+          request: approval,
+        };
+        sender.send(IPC.approvalRequest, envelope);
+      });
+
+    void (async () => {
+      try {
+        for await (const agentEvent of current.chat(request.prompt, {
+          sessionId: request.sessionId,
+          title: request.title,
+          mode: modeOf(request.mode),
+          model: request.model,
+          source: { channel: 'desktop', userId: 'desktop', userName: process.env.USER },
+          signal: controller.signal,
+          approve,
+        })) {
+          if (sender.isDestroyed()) {
+            controller.abort();
+            break;
+          }
+          const envelope: ChatEventEnvelope = { requestId: request.requestId, event: agentEvent };
+          sender.send(IPC.chatEvent, envelope);
+        }
+      } catch (error) {
+        if (!sender.isDestroyed()) {
+          const envelope: ChatEventEnvelope = {
+            requestId: request.requestId,
+            event: {
+              type: 'error',
+              message: error instanceof Error ? error.message : String(error),
+            },
+          };
+          sender.send(IPC.chatEvent, envelope);
+        }
+      } finally {
+        controllers.delete(request.requestId);
+      }
+    })();
+
+    return undefined;
+  });
+
+  ipcMain.handle(IPC.chatCancel, (_event, requestId: string) => {
+    controllers.get(requestId)?.abort();
+    controllers.delete(requestId);
+    for (const [id, entry] of pendingApprovals) {
+      if (entry.requestId !== requestId) continue;
+      clearTimeout(entry.timer);
+      pendingApprovals.delete(id);
+      entry.resolve(false);
+    }
+  });
+
+  ipcMain.handle(IPC.approvalResolve, (_event, approvalId: string, approved: boolean) => {
+    const entry = pendingApprovals.get(approvalId);
+    if (!entry) return false;
+    clearTimeout(entry.timer);
+    pendingApprovals.delete(approvalId);
+    entry.resolve(Boolean(approved));
+    return true;
+  });
+
+  ipcMain.handle(IPC.memoryList, (_event, options?: { limit?: number; kind?: string }) =>
+    ensureEngine().listMemories({
+      limit: options?.limit,
+      kind: options?.kind as never,
+    }),
+  );
+  ipcMain.handle(IPC.memorySearch, async (_event, input: { query: string; limit?: number }) =>
+    ensureEngine().searchMemory(input.query, input.limit ?? 10),
+  );
+  ipcMain.handle(
+    IPC.memoryAdd,
+    async (_event, input: { content: string; kind?: string; tags?: string[] }) =>
+      ensureEngine().remember(input.content, {
+        kind: input.kind as never,
+        tags: input.tags,
+      }),
+  );
+  ipcMain.handle(IPC.memoryDelete, (_event, id: string) => ensureEngine().deleteMemory(id));
+  ipcMain.handle(IPC.userModel, () => ensureEngine().getUserModel());
+  ipcMain.handle(IPC.userModelText, () => ensureEngine().userModel.renderForPrompt());
+  ipcMain.handle(IPC.userModelFact, (_event, text: string) => ensureEngine().rememberUserFact(text));
+
+  ipcMain.handle(IPC.skillsList, () => ensureEngine().listSkills());
+  ipcMain.handle(IPC.skillsSearch, async (_event, input: { query: string; limit?: number }) =>
+    ensureEngine().searchSkills(input.query, input.limit ?? 10),
+  );
+  ipcMain.handle(IPC.skillsGet, (_event, name: string) => ensureEngine().getSkill(name));
+  ipcMain.handle(IPC.skillsCreate, async (_event, input: CreateSkillRequest) =>
+    ensureEngine().createSkill({ ...input, source: 'manual' }),
+  );
+  ipcMain.handle(IPC.skillsDelete, (_event, name: string) => ensureEngine().deleteSkill(name));
+  ipcMain.handle(IPC.skillsRefresh, () => ensureEngine().refreshSkills());
+
+  ipcMain.handle(IPC.schedulesList, () => ensureEngine().listSchedules());
+  ipcMain.handle(IPC.schedulesCreateText, async (_event, text: string) => {
+    const { schedule, parsed } = await ensureEngine().createScheduleFromText(text, {
+      source: { channel: 'desktop' },
+    });
+    return { schedule, explanation: parsed.explanation };
+  });
+  ipcMain.handle(IPC.schedulesCreate, async (_event, input: CreateScheduleRequest) =>
+    ensureEngine().createSchedule({
+      ...input,
+      mode: modeOf(input.mode),
+      channel: input.channel ?? 'desktop',
+    }),
+  );
+  ipcMain.handle(IPC.schedulesRun, (_event, id: string) => ensureEngine().runScheduleNow(id));
+  ipcMain.handle(IPC.schedulesEnable, (_event, id: string, enabled: boolean) =>
+    ensureEngine().setScheduleEnabled(id, Boolean(enabled)),
+  );
+  ipcMain.handle(IPC.schedulesDelete, (_event, id: string) => ensureEngine().deleteSchedule(id));
+
+  ipcMain.handle(IPC.openExternal, async (_event, url: string) => {
+    if (!/^https?:\/\//i.test(url)) throw new Error('Only http(s) links can be opened.');
+    await shell.openExternal(url);
+  });
+  ipcMain.handle(IPC.revealPath, (_event, target: string) => {
+    shell.showItemInFolder(target);
+  });
+}
+
+async function bootstrap(): Promise<void> {
+  Menu.setApplicationMenu(null);
+  const current = await NeroEngine.create({ loggerStderr: isDev });
+  engine = current;
+
+  if (current.config.scheduler.enabled) {
+    current.startScheduler(new DesktopNotifier());
+  }
+
+  registerIpc();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+}
+
+async function shutdown(): Promise<void> {
+  denyAllApprovals();
+  for (const controller of controllers.values()) controller.abort();
+  controllers.clear();
+  try {
+    engine?.stopScheduler();
+    await engine?.dispose();
+  } catch {
+    // best effort
+  }
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+
+  app.on('before-quit', (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    quitting = true;
+    void shutdown().finally(() => app.exit(0));
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+
+  app
+    .whenReady()
+    .then(async () => {
+      app.setAppUserModelId('dev.nero.app');
+      try {
+        await bootstrap();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        dialog.showErrorBox('Nero could not start', message);
+        app.exit(1);
+      }
+    })
+    .catch((error: unknown) => {
+      dialog.showErrorBox('Nero could not start', error instanceof Error ? error.message : String(error));
+      app.exit(1);
+    });
+}

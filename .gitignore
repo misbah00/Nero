@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-electron/
+release/
+*.tsbuildinfo
+.env
+.env.local
+.nero/
+*.log
+.DS_Store
+coverage/

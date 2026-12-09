@@ -1,0 +1,47 @@
+{
+  "name": "@nero/desktop",
+  "version": "0.1.0",
+  "description": "Nero desktop app (Electron + React) for macOS, Windows and Linux.",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "dev": "concurrently -k -n renderer,electron -c cyan,magenta \"vite --port 5173\" \"npm run dev:electron\"",
+    "dev:electron": "npm run build:electron && wait-on tcp:127.0.0.1:5173 && cross-env NERO_DEV_SERVER=http://127.0.0.1:5173 electron .",
+    "build": "vite build && npm run build:electron",
+    "build:electron": "esbuild src/main/main.ts src/main/preload.ts --bundle --platform=node --format=cjs --out-extension:.js=.cjs --external:electron --outdir=dist-electron",
+    "package": "npm run build && electron-builder --publish never",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit"
+  },
+  "dependencies": {
+    "@nero/core": "0.1.0",
+    "dompurify": "^3.5.1",
+    "marked": "^18.4.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^9.2.1",
+    "cross-env": "^10.1.0",
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.2",
+    "wait-on": "^9.0.1"
+  },
+  "build": {
+    "appId": "dev.nero.app",
+    "productName": "Nero",
+    "directories": {
+      "output": "release"
+    },
+    "files": ["dist/**/*", "dist-electron/**/*", "package.json"],
+    "mac": { "category": "public.app-category.developer-tools", "target": ["dmg", "zip"] },
+    "win": { "target": ["nsis"] },
+    "linux": { "category": "Development", "target": ["AppImage", "deb"] }
+  }
+}

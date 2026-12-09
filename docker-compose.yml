@@ -1,0 +1,24 @@
+services:
+  nero:
+    build: .
+    image: nero:latest
+    container_name: nero
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NERO_HOME: /data
+      NERO_WORKSPACE: /workspace
+      NERO_API_ENABLED: "true"
+      NERO_API_HOST: 0.0.0.0
+      NERO_API_PORT: "8787"
+    ports:
+      # Keep loopback binding unless a reverse proxy fronts the API.
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - nero-data:/data
+      - ${NERO_HOST_WORKSPACE:-./workspace}:/workspace
+    stop_grace_period: 15s
+
+volumes:
+  nero-data:

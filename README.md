@@ -1,0 +1,373 @@
+# Nero
+
+**A self-improving personal AI assistant and terminal-first coding agent.**
+
+Nero is an open-source TypeScript monorepo with one shared core engine that powers a polished terminal UI, an Electron desktop app, and a 24/7 Telegram/Discord gateway. It reads and writes real code, remembers you across sessions, writes reusable skills, and runs scheduled work while you sleep — all on a cheap VPS or your laptop.
+
+```
+┌───────────────────────────────┐
+│          Nero Core            │
+│  agent loop · providers       │
+│  SQLite memory · user model   │
+│  skills · tools · scheduler   │
+└──────────────┬────────────────┘
+               │
+     ┌─────────┼──────────────────┐
+     │         │                  │
+  ┌──▼───┐ ┌───▼────┐      ┌──────▼──────┐
+  │ TUI  │ │ Desktop│      │   Gateway   │
+  │ Ink  │ │Electron│      │ Telegram    │
+  └──────┘ └────────┘      │ Discord     │
+                           │ HTTP API    │
+                           │ Scheduler   │
+                           └─────────────┘
+```
+
+## Highlights
+
+- **One engine, three surfaces.** The same agent loop, memory, skills and scheduler drive the TUI, desktop app and messaging gateway.
+- **Coding agent that acts.** Search, read, write and patch files, inspect `git status`/`git diff`, and run shell commands with approval guardrails.
+- **Build and Plan modes.** Build has full autonomy; Plan is read-only and asks before every write, command, schedule or skill. Switch instantly with `Shift+Tab` in the terminal or the toggle in the desktop app.
+- **Cross-session memory.** Durable facts, preferences, project decisions, goals and episodes are stored in SQLite with FTS5 keyword search and optional embeddings-based semantic retrieval.
+- **Dynamic user model.** Nero maintains a structured profile of you in SQLite and mirrors it to `USER.md`, injecting the relevant parts into every run.
+- **Autonomous skills.** After reusable multi-step work, Nero can write a Markdown `SKILL.md` guide to `~/.nero/skills/` and load matching skills automatically next time.
+- **Natural-language cron.** “Every weekday at 8:30, summarize my open TODOs” becomes a persistent scheduled job delivered to the desktop, Telegram, Discord, a webhook, or the log.
+- **Model agnostic.** OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama, LM Studio and any OpenAI-compatible endpoint. Switch with `/model provider/model`.
+- **Local-first and small.** SQLite and Markdown on disk, no external database, no native build step. Runs comfortably on a 1 GB VPS.
+
+## Requirements
+
+- **Node.js ≥ 22.13** (`node:sqlite` is built in; Node 24 LTS recommended)
+- npm 10+
+- Linux, macOS or Windows
+- Optional: an API key for a hosted model, or a local Ollama / LM Studio server
+
+## Quick start
+
+```bash
+git clone https://github.com/your-org/nero.git
+cd nero
+
+npm install
+npm run build:cli
+
+cp .env.example .env
+# add at least one provider key, e.g. OPENAI_API_KEY=sk-...
+
+node packages/cli/dist/index.js doctor   # verify Node, SQLite FTS5, paths and providers
+node packages/cli/dist/index.js          # launch the TUI
+```
+
+To get a global `nero` command:
+
+```bash
+npm link -w @nero/cli
+nero doctor
+nero
+```
+
+On first launch, Nero creates `~/.nero/` with `config.json`, `nero.db`, `USER.md`, `skills/` and `logs/`. Run `nero init` inside a repository to create a `NERO.md` project instruction template (also `AGENTS.md` is read).
+
+## Using the terminal UI
+
+```bash
+nero                 # open the interactive TUI
+nero chat            # same thing
+nero run "fix the failing tests" --mode plan
+nero sessions list
+nero memory search "typescript preferences"
+nero schedule create "every weekday at 8:00 summarize my TODOs"
+nero gateway         # Telegram + Discord + API + scheduler
+```
+
+Inside the TUI:
+
+| Command | Description |
+| --- | --- |
+| `/help` | Show commands and shortcuts |
+| `/mode build\|plan`, `/build`, `/plan` | Switch modes instantly |
+| `/model provider/model` | Switch model for the session and persist it as default |
+| `/new`, `/sessions`, `/resume [id]` | Manage conversations |
+| `/remember <fact>` | Store a durable memory |
+| `/memory [query]` | Browse or search memories |
+| `/skills`, `/skill <name>` | Browse, search and inspect skills |
+| `/schedule <request>` | Create a schedule from natural language |
+| `/schedules`, `/unschedule <id>` | List and delete schedules |
+| `/status` | Engine, model, mode and storage status |
+| `/init` | Create a `NERO.md` project template |
+| `/clear`, `/quit` | Clear the transcript, exit |
+
+`Shift+Tab` toggles Build/Plan. `Esc` cancels the current run. `Ctrl+C` exits.
+
+Headless usage:
+
+```bash
+nero run "explain the authentication flow in this repo"
+nero run --json "list the TODOs in src/" | jq -r .content
+echo "review this diff" | nero run -
+```
+
+## Build mode vs Plan mode
+
+| Mode | Reads | Writes / edits | Shell commands | Schedules / skills |
+| --- | --- | --- | --- | --- |
+| **Build** | Automatic | Automatic | Automatic unless high-risk | Automatic |
+| **Plan** | Automatic | Ask first | Ask first | Ask first |
+
+High-risk commands (destructive shell operations, `sudo`, credential access, etc.) always require approval, even in Build mode. Every approval prompt shows the action, a human summary, the command or diff, and a risk level. In the TUI and desktop app you approve interactively; in Telegram and Discord you reply **yes/no**; headless/API calls deny by default.
+
+## Providers
+
+Set keys in `.env` or the process environment — environment variables always override `~/.nero/config.json`.
+
+| Provider | Key | Default model | Notes |
+| --- | --- | --- | --- |
+| OpenAI | `OPENAI_API_KEY` | `openai/gpt-4o-mini` | Also used for embeddings by default |
+| Anthropic | `ANTHROPIC_API_KEY` | `anthropic/claude-sonnet-4-5` | Streaming tool use |
+| Google Gemini | `GOOGLE_API_KEY` or `GEMINI_API_KEY` | `google/gemini-2.5-flash` | |
+| OpenRouter | `OPENROUTER_API_KEY` | `openrouter/anthropic/claude-sonnet-4.5` | Access many models |
+| Ollama | none | `ollama/qwen2.5-coder:7b` | `ollama serve`, OpenAI-compatible `/v1` |
+| LM Studio | none | `lmstudio/local-model` | Enable the local server |
+| Custom | optional | `custom/<model>` | Any OpenAI-compatible base URL |
+
+Examples:
+
+```bash
+nero config model openrouter/anthropic/claude-sonnet-4.5
+nero config model ollama/qwen2.5-coder:7b
+# inside the TUI:
+/model anthropic/claude-sonnet-4-5
+```
+
+Base URLs can be overridden with `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `GOOGLE_BASE_URL`, `OPENROUTER_BASE_URL`, `OLLAMA_BASE_URL`, `LMSTUDIO_BASE_URL`, or a `CUSTOM_*` pair. For non-standard headers or endpoints, edit `providers` in `~/.nero/config.json`:
+
+```json
+{
+  "version": 1,
+  "defaultModel": "openai/gpt-4o-mini",
+  "providers": {
+    "openai": {
+      "baseUrl": "https://my-proxy.example.com/v1",
+      "model": "gpt-4o-mini",
+      "headers": { "X-Org": "team" }
+    }
+  }
+}
+```
+
+## Memory and the user model
+
+Memories are typed (`fact`, `preference`, `episode`, `project`, `goal`), tagged, scored and stored in SQLite. Search combines FTS5 keyword ranking with cosine similarity over embeddings when an embedding provider is configured. The most relevant entries are injected into the system prompt for each run; Nero also writes memories automatically after meaningful conversations.
+
+The **user model** is a structured profile (identity, preferences, environment, goals, facts) maintained by the agent, rendered into context, and mirrored to `~/.nero/USER.md`. You can curate it from the CLI, desktop Memory view, or by telling Nero to remember something.
+
+```bash
+nero memory list --limit 20
+nero memory search "how I like tests structured"
+nero memory add "Prefers pnpm workspaces and Vitest" --kind preference --tags tooling
+nero memory model
+nero memory note "Ships to Fly.io, region fra"
+```
+
+## Skills
+
+A skill is a Markdown guide with front matter (`name`, `description`, `tags`) stored at `~/.nero/skills/<slug>/SKILL.md`. After a complex, successful, reusable workflow, Nero can extract the procedure into a new skill. On later runs, matching skills are injected as checklists.
+
+```bash
+nero skills list
+nero skills search deploy
+nero skills show "Deploy a Node service to Fly.io"
+nero skills new            # create from a Markdown file or stdin
+nero skills refresh        # re-index the skills directory
+```
+
+Skills are plain files: edit them by hand, commit them, or share them. Disable auto-creation with `NERO_AUTO_SKILLS=false`.
+
+## Scheduler
+
+Schedules are cron jobs persisted in SQLite, managed in natural language or raw cron. Each run starts a fresh session (default Plan mode unless you explicitly request Build), and the result is delivered to the chosen channel.
+
+```bash
+nero schedule create "every weekday at 8:30 summarize my open TODOs and today's priorities"
+nero schedule create "every Monday at 9:00 review last week's git log" --channel telegram
+nero schedule list
+nero schedule run <id>
+nero schedule enable|disable <id>
+nero schedule delete <id>
+```
+
+Natural-language parsing understands common cadences (every N minutes, hourly, daily at HH:MM, weekdays, weekly, monthly). Timezones come from `NERO_TIMEZONE` or the schedule’s own `--timezone`. Delivery channels: `desktop`, `telegram`, `discord`, `webhook` and `log`. On a VPS, run `nero gateway` under systemd or Docker so schedules execute continuously.
+
+The desktop app starts its scheduler while open and delivers jobs as native notifications. The gateway owns the scheduler on a server.
+
+## Desktop app
+
+Electron + React, sharing the exact same core engine and data directory as the CLI.
+
+```bash
+npm run build -w @nero/desktop
+npm run desktop             # dev mode with Vite HMR
+npm run package -w @nero/desktop   # build installers into packages/desktop/release/
+```
+
+Features: streaming chat with Markdown rendering, tool cards, mode toggle, provider/model picker, memory browser and search, user model viewer, skills browser/editor, schedule builder (natural language or cron), approval modal, native notifications, and a settings/paths panel.
+
+Build targets: macOS (`dmg`, `zip`), Windows (`nsis`), Linux (`AppImage`, `deb`). Signing/notarization is left to your release pipeline.
+
+## Telegram and Discord
+
+1. Create a Telegram bot with [@BotFather](https://t.me/BotFather), or a Discord application/bot and enable the **Message Content** intent.
+2. Set `TELEGRAM_BOT_TOKEN` / `DISCORD_BOT_TOKEN` in `.env`.
+3. Restrict access: `TELEGRAM_ALLOWED_CHATS=123456789,987654321` and/or `DISCORD_ALLOWED_GUILDS=<guild id>`. An empty Telegram allow-list denies everyone.
+4. Start the gateway:
+
+```bash
+nero gateway
+```
+
+Both channels share one engine and one scheduler. Pending approvals are delivered to the chat and resolved by replying `yes` or `no`; anything else is ignored, and unresolved requests time out and are denied.
+
+The gateway can also be embedded in another Node process:
+
+```ts
+import { startGateway } from '@nero/gateway';
+
+const handle = await startGateway({ startScheduler: true });
+console.log(handle.status());
+await handle.close();
+```
+
+## HTTP API
+
+Enable with `NERO_API_ENABLED=true` (or by setting `NERO_API_TOKEN`). Defaults to `127.0.0.1:8787`; put it behind a reverse proxy with TLS if exposed.
+
+```bash
+curl -H "Authorization: Bearer $NERO_API_TOKEN" http://127.0.0.1:8787/v1/status
+```
+
+Routes (the `/v1` prefix is optional):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/health`, `/` | Unauthenticated liveness |
+| `GET` | `/status`, `/config`, `/providers` | Engine status, redacted config, providers |
+| `GET`/`POST` | `/sessions` | List or create sessions |
+| `GET`/`DELETE` | `/sessions/:id`, `/sessions/:id/messages` | Transcript and deletion |
+| `POST` | `/chat` | Run a turn; JSON or SSE (`Accept: text/event-stream`) |
+| `GET`/`POST` | `/memories`, `/memories/search` | Memory API |
+| `DELETE` | `/memories/:id` | Delete a memory |
+| `GET` | `/user-model` | Structured user model |
+| `POST` | `/user-model/facts` | Add a user-model fact |
+| `GET`/`POST` | `/skills`, `/skills/search`, `/skills/refresh` | Skills |
+| `GET`/`DELETE`/`POST` | `/schedules`, `/schedules/:id`, `/schedules/:id/run` | Scheduler |
+| `POST` | `/schedules/:id/enable`, `/disable` | Toggle a schedule |
+
+All authenticated requests need `Authorization: Bearer <NERO_API_TOKEN>`. API chat runs cannot ask a human, so tool actions that require approval are denied by default.
+
+## Docker / VPS deployment
+
+A multi-stage `Dockerfile` builds only the core and gateway:
+
+```bash
+cp .env.example .env        # add provider keys and gateway tokens
+docker compose up -d --build
+docker compose logs -f
+```
+
+`docker-compose.yml` mounts a persistent volume at `/data` (Nero home) and your code workspace at `/workspace`, exposes the API on `127.0.0.1:8787`, and restarts automatically. Edit the compose file to publish ports on a private network only.
+
+Without Docker, run under systemd:
+
+```ini
+[Unit]
+Description=Nero personal agent
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/nero
+EnvironmentFile=/opt/nero/.env
+ExecStart=/usr/bin/node /opt/nero/packages/gateway/dist/index.js
+Restart=always
+User=nero
+
+[Install]
+WantedBy=multi-user.target
+```
+
+## Configuration
+
+Configuration lives in `~/.nero/config.json` (validated with Zod, created on first run) and `.env` for secrets. Precedence: environment variables → config file → defaults.
+
+Key environment variables (see `.env.example` for all):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NERO_HOME` | `~/.nero` | Data directory (DB, config, skills, logs) |
+| `NERO_WORKSPACE` | current directory | Repository/files Nero operates on |
+| `NERO_MODEL` | `openai/gpt-4o-mini` | Default `provider/model` |
+| `NERO_MODE` | `build` | `build` or `plan` |
+| `NERO_TIMEZONE` | `UTC` | Scheduler timezone |
+| `NERO_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `NERO_AUTO_MEMORY` | `true` | Extract memories after conversations |
+| `NERO_AUTO_SKILLS` | `true` | Create skills after complex tasks |
+| `NERO_API_ENABLED` | `false` | Start the HTTP API |
+| `NERO_API_HOST` / `NERO_API_PORT` | `127.0.0.1` / `8787` | API bind address |
+| `NERO_API_TOKEN` | none | Bearer token; implies API enabled |
+
+Useful commands:
+
+```bash
+nero config show
+nero config get scheduler.timezone
+nero config set scheduler.timezone Europe/Berlin
+nero config model
+nero config mode plan
+nero config path
+nero doctor
+```
+
+## Repository layout
+
+```
+packages/
+  core/       agent loop, providers, tools, storage, memory, skills, scheduler
+  cli/        Commander CLI and Ink/React terminal UI
+  gateway/    Telegram, Discord, HTTP API, 24/7 scheduler host
+  desktop/    Electron main/preload + React renderer (Vite)
+```
+
+The core exposes `NeroEngine`: sessions, chat streaming, memory, user model, skills, schedules, scheduler lifecycle and status. Every surface is a thin adapter over it.
+
+## Development
+
+```bash
+npm install
+npm run build          # core → gateway → cli → desktop
+npm run typecheck
+npm test
+npm run dev            # rebuild core and launch the CLI in tsx watch-ish mode
+npm run desktop        # Vite + Electron dev
+```
+
+- TypeScript 5.9, ESM, strict mode
+- `node:sqlite` (`DatabaseSync` + FTS5), no native addons
+- Zod for config validation, `croner` for schedules, `gray-matter` for skills
+- Commander + Ink 8 + React 19 for the TUI, `cli-highlight` for code
+- grammY and discord.js for the gateway
+- Electron 45 + Vite + React + marked + DOMPurify for the desktop app
+- Vitest for unit and integration tests
+
+Tests cover config merging/redaction, SQLite/FTS memory, the engine lifecycle, file tools and sandboxing, providers with mocked streams, and cron helpers.
+
+## Security notes
+
+- API keys stay in the environment or `.env`; `nero config show` and the API return redacted values.
+- Plan mode is enforced inside the tool registry, before any side effect — not just by prompt instructions.
+- File tools are sandboxed to the workspace; paths escaping it are rejected.
+- High-risk shell commands always require approval. Telegram/Discord allow-lists restrict who can talk to the bot.
+- The HTTP API binds to loopback by default. Use a token and TLS if you expose it.
+- Scheduled jobs run with fresh sessions and Plan mode by default.
+
+## License
+
+MIT. See [LICENSE](./LICENSE).

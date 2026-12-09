@@ -1,0 +1,293 @@
+/** Shared domain types for the Nero core engine. */
+
+export type Mode = 'build' | 'plan';
+
+export type Channel = 'cli' | 'telegram' | 'discord' | 'desktop' | 'webhook' | 'log' | (string & {});
+
+export interface ChatMessage {
+  role: 'user' | 'assistant' | 'tool';
+  content: string;
+  /** Tool calls requested by an assistant turn. */
+  toolCalls?: ToolCall[];
+  /** Set on tool result messages. */
+  toolCallId?: string;
+  /** Tool name for tool result messages (used by Gemini-style providers). */
+  name?: string;
+  /** Reasoning trace when the provider exposes one. Never sent back upstream. */
+  reasoning?: string;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  /** Raw JSON string as produced by the model. */
+  arguments: string;
+}
+
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface Usage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export interface LLMRequest {
+  system?: string;
+  messages: ChatMessage[];
+  tools?: ToolDefinition[];
+  temperature?: number;
+  maxTokens?: number;
+  signal?: AbortSignal;
+}
+
+export type ProviderDelta =
+  | { type: 'text'; text: string }
+  | { type: 'reasoning'; text: string }
+  | { type: 'tool_call'; toolCall: ToolCall }
+  | { type: 'usage'; usage: Usage }
+  | { type: 'done'; stopReason: string };
+
+export interface LLMProvider {
+  readonly id: string;
+  readonly model: string;
+  readonly supportsEmbeddings: boolean;
+  stream(request: LLMRequest): AsyncIterable<ProviderDelta>;
+  embed?(texts: string[], signal?: AbortSignal): Promise<number[][]>;
+}
+
+export interface ProviderSettings {
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  enabled?: boolean;
+  headers?: Record<string, string>;
+}
+
+export interface MemorySettings {
+  enabled: boolean;
+  autoCapture: boolean;
+  maxInjected: number;
+  embeddingModel: string;
+  embeddingProvider?: string;
+}
+
+export interface UserModelSettings {
+  enabled: boolean;
+  updateEveryTurns: number;
+}
+
+export interface SkillSettings {
+  enabled: boolean;
+  autoCreate: boolean;
+  autoCreateAfterTools: number;
+  maxInjected: number;
+  dirs: string[];
+}
+
+export interface SchedulerSettings {
+  enabled: boolean;
+  timezone: string;
+}
+
+export interface TelegramSettings {
+  enabled: boolean;
+  token?: string;
+  allowedChats: string[];
+}
+
+export interface DiscordSettings {
+  enabled: boolean;
+  token?: string;
+  allowedGuilds: string[];
+  webhookUrl?: string;
+}
+
+export interface ApiSettings {
+  enabled: boolean;
+  port: number;
+  host: string;
+  token?: string;
+}
+
+export interface GatewaySettings {
+  telegram: TelegramSettings;
+  discord: DiscordSettings;
+  api: ApiSettings;
+}
+
+export interface NeroConfig {
+  version: 1;
+  defaultModel: string;
+  mode: Mode;
+  temperature: number;
+  maxTokens: number;
+  maxSteps: number;
+  contextWindow: number;
+  providers: Record<string, ProviderSettings>;
+  memory: MemorySettings;
+  userModel: UserModelSettings;
+  skills: SkillSettings;
+  scheduler: SchedulerSettings;
+  gateway: GatewaySettings;
+  ui: {
+    showReasoning: boolean;
+    timestamps: boolean;
+  };
+  logLevel: 'debug' | 'info' | 'warn' | 'error';
+}
+
+export interface SourceInfo {
+  channel: Channel;
+  target?: string;
+  userId?: string;
+  userName?: string;
+}
+
+export type ApprovalAction = 'write' | 'command' | 'schedule' | 'skill' | 'network';
+
+export interface ApprovalRequest {
+  id: string;
+  action: ApprovalAction;
+  summary: string;
+  detail?: string;
+  risk: 'low' | 'medium' | 'high';
+}
+
+export type ApprovalHandler = (request: ApprovalRequest) => Promise<boolean>;
+
+export interface Session {
+  id: string;
+  title: string;
+  workspace: string;
+  mode: Mode;
+  createdAt: string;
+  updatedAt: string;
+  messageCount?: number;
+}
+
+export interface StoredMessage extends ChatMessage {
+  id: string;
+  sessionId: string;
+  createdAt: string;
+}
+
+export type MemoryKind = 'fact' | 'preference' | 'episode' | 'project' | 'goal';
+
+export interface MemoryEntry {
+  id: string;
+  kind: MemoryKind;
+  content: string;
+  tags: string[];
+  sourceSession?: string;
+  importance: number;
+  createdAt: string;
+  lastUsedAt?: string;
+  useCount: number;
+  score?: number;
+}
+
+export interface ModelNote {
+  text: string;
+  confidence: number;
+  updatedAt: string;
+}
+
+export interface UserModel {
+  version: 1;
+  name?: string;
+  summary?: string;
+  communication: ModelNote[];
+  codingPreferences: ModelNote[];
+  techStack: ModelNote[];
+  goals: ModelNote[];
+  habits: ModelNote[];
+  facts: ModelNote[];
+  updatedAt: string;
+}
+
+export interface Skill {
+  id: string;
+  name: string;
+  description: string;
+  tags: string[];
+  content: string;
+  path: string;
+  source: 'auto' | 'manual' | 'builtin';
+  uses: number;
+  createdAt: string;
+  updatedAt: string;
+  score?: number;
+}
+
+export interface Schedule {
+  id: string;
+  name: string;
+  cron: string;
+  timezone: string;
+  prompt: string;
+  channel: Channel;
+  target?: string;
+  workspace: string;
+  mode: Mode;
+  enabled: boolean;
+  nextRun?: string;
+  lastRun?: string;
+  lastStatus?: 'ok' | 'error' | 'running';
+  lastResult?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  steps: number;
+}
+
+export type AgentEvent =
+  | {
+      type: 'session';
+      sessionId: string;
+      title: string;
+      mode: Mode;
+      provider: string;
+      model: string;
+    }
+  | { type: 'text-delta'; text: string }
+  | { type: 'reasoning-delta'; text: string }
+  | {
+      type: 'tool-start';
+      id: string;
+      name: string;
+      args: unknown;
+    }
+  | {
+      type: 'tool-result';
+      id: string;
+      name: string;
+      content: string;
+      isError: boolean;
+      durationMs: number;
+    }
+  | { type: 'usage'; usage: AgentUsage }
+  | { type: 'notice'; message: string }
+  | { type: 'title'; title: string }
+  | { type: 'done'; sessionId: string; content: string; usage: AgentUsage; stopReason: string }
+  | { type: 'error'; message: string; sessionId?: string };
+
+export interface ModelSelection {
+  provider: string;
+  model: string;
+}
+
+export interface UIToolInfo {
+  name: string;
+  description: string;
+  readOnly: boolean;
+}

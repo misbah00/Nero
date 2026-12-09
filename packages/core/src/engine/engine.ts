@@ -1,0 +1,663 @@
+import path from 'node:path';
+import { CronPattern } from 'croner';
+import type {
+  AgentEvent,
+  ApprovalHandler,
+  LLMProvider,
+  MemoryEntry,
+  MemoryKind,
+  Mode,
+  ModelSelection,
+  NeroConfig,
+  Schedule,
+  Session,
+  Skill,
+  SourceInfo,
+  StoredMessage,
+  UserModel,
+} from '../types.js';
+import { loadConfig, persistConfigPatch, redactConfig, type LoadedConfig } from '../config/index.js';
+import { createLogger, type Logger } from '../util/logger.js';
+import { NeroDatabase } from '../storage/database.js';
+import { SessionStore } from '../storage/sessions.js';
+import { MemoryStore } from '../storage/memories.js';
+import { UserModelStore } from '../storage/user-model.js';
+import { SkillStore } from '../storage/skills.js';
+import { ScheduleStore } from '../storage/schedules.js';
+import { MemoryService } from '../memory/memory-service.js';
+import { UserModelService } from '../memory/user-model-service.js';
+import { LearningService } from '../memory/learning.js';
+import { SkillsService } from '../skills/skills-service.js';
+import { Agent, type RunCompletion } from '../agent/agent.js';
+import { ToolRegistry } from '../tools/index.js';
+import { createEmbeddingProvider, createProvider, parseModelSelection, formatModelSelection, PROVIDER_CATALOG } from '../providers/index.js';
+import { ConfiguredNotifier, parseScheduleFromText, type ParsedSchedule } from '../scheduler/natural-language.js';
+import {
+  nextRunFor,
+  ScheduleRunner,
+  type ScheduleNotifier,
+  validateCron,
+} from '../scheduler/runner.js';
+import { resolveNeroPaths, type NeroPaths } from '../util/paths.js';
+import { titleFromPrompt } from '../util/text.js';
+import type { ScheduleToolApi } from '../tools/types.js';
+import type { AgentUsage } from '../types.js';
+
+export interface NeroEngineOptions {
+  home?: string;
+  workspace?: string;
+  env?: NodeJS.ProcessEnv;
+  loadEnvFiles?: boolean;
+  logger?: Logger;
+  loggerStderr?: boolean;
+}
+
+export interface ChatOptions {
+  sessionId?: string;
+  mode?: Mode;
+  model?: string;
+  source?: SourceInfo;
+  signal?: AbortSignal;
+  approve?: ApprovalHandler;
+  learn?: boolean;
+  isScheduled?: boolean;
+  workspace?: string;
+  title?: string;
+}
+
+export interface RunTextResult {
+  sessionId: string;
+  text: string;
+  usage: AgentUsage;
+}
+
+export interface ProviderInfo {
+  id: string;
+  label: string;
+  local: boolean;
+  configured: boolean;
+  suggestedModels: string[];
+  model?: string;
+}
+
+export interface EngineStatus {
+  version: string;
+  home: string;
+  workspace: string;
+  model: string;
+  mode: Mode;
+  sessions: number;
+  memories: number;
+  skills: number;
+  schedules: number;
+  providers: ProviderInfo[];
+  paths: NeroPaths;
+}
+
+export const NERO_VERSION = '0.1.0';
+
+/**
+ * Nero Core Engine. Owns storage, providers, tools, memory, learning and the
+ * scheduler. Every surface (CLI, desktop, gateway) is a thin adapter over this.
+ */
+export class NeroEngine {
+  readonly paths: NeroPaths;
+  readonly config: NeroConfig;
+  readonly logger: Logger;
+  readonly sessions: SessionStore;
+  readonly memory: MemoryService;
+  readonly userModel: UserModelService;
+  readonly skills: SkillsService;
+  readonly schedulesStore: ScheduleStore;
+  readonly tools: ToolRegistry;
+
+  private readonly db: NeroDatabase;
+  private readonly learning: LearningService;
+  private readonly providerCache = new Map<string, LLMProvider>();
+  private readonly background = new Set<Promise<void>>();
+  private readonly learningSessions = new Set<string>();
+  private scheduleRunner?: ScheduleRunner;
+  private closed = false;
+
+  private constructor(
+    config: NeroConfig,
+    paths: NeroPaths,
+    logger: Logger,
+    db: NeroDatabase,
+    sessions: SessionStore,
+    memory: MemoryService,
+    userModel: UserModelService,
+    skills: SkillsService,
+    schedules: ScheduleStore,
+    tools: ToolRegistry,
+    learning: LearningService,
+  ) {
+    this.config = config;
+    this.paths = paths;
+    this.logger = logger;
+    this.db = db;
+    this.sessions = sessions;
+    this.memory = memory;
+    this.userModel = userModel;
+    this.skills = skills;
+    this.schedulesStore = schedules;
+    this.tools = tools;
+    this.learning = learning;
+  }
+
+  static async create(options: NeroEngineOptions = {}): Promise<NeroEngine> {
+    const loaded: LoadedConfig = loadConfig({
+      home: options.home,
+      workspace: options.workspace,
+      env: options.env,
+      loadEnvFiles: options.loadEnvFiles,
+    });
+    const logger =
+      options.logger ??
+      createLogger({
+        level: loaded.config.logLevel,
+        file: path.join(loaded.paths.logsDir, 'nero.log'),
+        stderr: options.loggerStderr ?? process.env.NERO_LOG_STDERR === '1',
+      });
+    for (const warning of loaded.warnings) logger.info(warning);
+
+    const db = new NeroDatabase(loaded.paths.databaseFile);
+    const sessions = new SessionStore(db);
+    const memoryStore = new MemoryStore(db);
+    const userModelStore = new UserModelStore(db, loaded.paths.userModelFile);
+    const skillStore = new SkillStore(db);
+    const scheduleStore = new ScheduleStore(db);
+    const memory = new MemoryService(memoryStore, loaded.config.memory, logger);
+    const userModel = new UserModelService(userModelStore);
+    const skills = new SkillsService(
+      skillStore,
+      loaded.config.skills,
+      loaded.paths.skillsDir,
+      loaded.paths.workspace,
+      logger,
+    );
+    const tools = new ToolRegistry();
+    const learning = new LearningService({
+      memory,
+      userModel,
+      skills,
+      config: loaded.config,
+      logger,
+    });
+
+    const engine = new NeroEngine(
+      loaded.config,
+      loaded.paths,
+      logger,
+      db,
+      sessions,
+      memory,
+      userModel,
+      skills,
+      scheduleStore,
+      tools,
+      learning,
+    );
+
+    engine.configureEmbeddings();
+    try {
+      await skills.refresh();
+    } catch (error) {
+      logger.warn('Skill indexing failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    logger.info('Nero engine ready', {
+      home: loaded.paths.home,
+      workspace: loaded.paths.workspace,
+      model: loaded.config.defaultModel,
+    });
+    return engine;
+  }
+
+  private configureEmbeddings(): void {
+    try {
+      const selection = parseModelSelection(this.config);
+      const embedder = createEmbeddingProvider(this.config, selection);
+      if (!embedder?.embed) return;
+      const embed = embedder.embed.bind(embedder);
+      const fn = (texts: string[], signal?: AbortSignal) => embed(texts, signal);
+      this.memory.setEmbedder(fn);
+      this.skills.setEmbedder(fn);
+      this.logger.debug('Semantic memory enabled', { provider: embedder.id, model: embedder.model });
+    } catch (error) {
+      this.logger.debug('Semantic memory unavailable; keyword retrieval will be used', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  get currentModel(): string {
+    return this.config.defaultModel;
+  }
+
+  getProvider(model?: string): { provider: LLMProvider; selection: ModelSelection } {
+    const selection = parseModelSelection(this.config, model);
+    const key = formatModelSelection(selection);
+    let provider = this.providerCache.get(key);
+    if (!provider) {
+      provider = createProvider(this.config, selection);
+      this.providerCache.set(key, provider);
+    }
+    return { provider, selection };
+  }
+
+  listProviders(): ProviderInfo[] {
+    const ids = new Set([
+      ...PROVIDER_CATALOG.map((entry) => entry.id),
+      ...Object.keys(this.config.providers),
+    ]);
+    return [...ids].map((id) => {
+      const catalog = PROVIDER_CATALOG.find((entry) => entry.id === id);
+      const settings = this.config.providers[id];
+      const configured = Boolean(settings?.baseUrl) && (catalog?.local || Boolean(settings?.apiKey));
+      return {
+        id,
+        label: catalog?.label ?? id,
+        local: catalog?.local ?? false,
+        configured,
+        suggestedModels: catalog?.models ?? (settings?.model ? [settings.model] : []),
+        model: settings?.model,
+      };
+    });
+  }
+
+  async setDefaultModel(raw: string): Promise<ModelSelection> {
+    const selection = parseModelSelection(this.config, raw);
+    // Validate credentials and provider connectivity configuration before persisting.
+    createProvider(this.config, selection);
+    this.config.defaultModel = formatModelSelection(selection);
+    persistConfigPatch(this.paths, { defaultModel: this.config.defaultModel });
+    this.configureEmbeddings();
+    return selection;
+  }
+
+  setDefaultMode(mode: Mode): void {
+    this.config.mode = mode;
+    persistConfigPatch(this.paths, { mode });
+  }
+
+  createSession(options: { title?: string; mode?: Mode; workspace?: string; id?: string } = {}): Session {
+    return this.sessions.create({
+      title: options.title ?? 'New conversation',
+      workspace: options.workspace ?? this.paths.workspace,
+      mode: options.mode ?? this.config.mode,
+      id: options.id,
+    });
+  }
+
+  getSession(id: string): Session | undefined {
+    return this.sessions.get(id);
+  }
+
+  listSessions(options: { workspace?: string; limit?: number } = {}): Session[] {
+    return this.sessions.list(options);
+  }
+
+  getMessages(sessionId: string, limit = 400): StoredMessage[] {
+    return this.sessions.getMessages(sessionId, limit);
+  }
+
+  setSessionMode(sessionId: string, mode: Mode): void {
+    this.sessions.update(sessionId, { mode });
+  }
+
+  deleteSession(sessionId: string): void {
+    this.sessions.delete(sessionId);
+  }
+
+  async *chat(input: string, options: ChatOptions = {}): AsyncGenerator<AgentEvent> {
+    if (this.closed) {
+      yield { type: 'error', message: 'Nero engine is closed.' };
+      return;
+    }
+
+    let session = options.sessionId ? this.sessions.get(options.sessionId) : undefined;
+    const workspace = options.workspace ?? session?.workspace ?? this.paths.workspace;
+    const mode = options.mode ?? session?.mode ?? this.config.mode;
+    if (!session) {
+      session = this.createSession({
+        title: options.title ?? titleFromPrompt(input),
+        workspace,
+        mode,
+        id: options.sessionId,
+      });
+    } else if (session.workspace !== workspace) {
+      this.sessions.update(session.id, { workspace });
+      session = { ...session, workspace };
+    }
+    if (session.mode !== mode) {
+      this.sessions.update(session.id, { mode });
+    }
+
+    let provider: LLMProvider;
+    try {
+      provider = this.getProvider(options.model).provider;
+    } catch (error) {
+      yield {
+        type: 'error',
+        message: error instanceof Error ? error.message : String(error),
+        sessionId: session.id,
+      };
+      return;
+    }
+
+    const source: SourceInfo = options.source ?? { channel: 'cli' };
+    const agent = new Agent({
+      deps: {
+        config: this.config,
+        sessionStore: this.sessions,
+        tools: this.tools,
+        memory: this.memory,
+        userModel: this.userModel,
+        skills: this.skills,
+        schedules: this.scheduleToolApi(),
+        logger: this.logger,
+        onRunComplete: (completion) => this.handleRunComplete(completion),
+      },
+      session,
+      provider,
+      mode,
+      source,
+      signal: options.signal ?? new AbortController().signal,
+      approve: options.approve ?? (async () => false),
+      learn: options.learn ?? true,
+      isScheduled: options.isScheduled ?? false,
+    });
+
+    yield* agent.run(input);
+  }
+
+  async runText(input: string, options: ChatOptions = {}): Promise<RunTextResult> {
+    let text = '';
+    let sessionId = options.sessionId ?? '';
+    let usage: AgentUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, steps: 0 };
+    for await (const event of this.chat(input, options)) {
+      if (event.type === 'session') sessionId = event.sessionId;
+      if (event.type === 'done') {
+        text = event.content;
+        sessionId = event.sessionId;
+        usage = event.usage;
+      }
+      if (event.type === 'error') throw new Error(event.message);
+    }
+    return { sessionId, text, usage };
+  }
+
+  // ── Memory ──────────────────────────────────────────────────────────────
+
+  async searchMemory(query: string, limit = 8): Promise<MemoryEntry[]> {
+    return this.memory.search(query, limit);
+  }
+
+  async remember(content: string, options: { kind?: MemoryKind; tags?: string[]; sourceSession?: string } = {}): Promise<MemoryEntry> {
+    return this.memory.remember({ content, ...options });
+  }
+
+  listMemories(options: { kind?: MemoryKind; limit?: number } = {}): MemoryEntry[] {
+    return this.memory.list(options);
+  }
+
+  deleteMemory(id: string): boolean {
+    return this.memory.delete(id);
+  }
+
+  getUserModel(): UserModel {
+    return this.userModel.get();
+  }
+
+  rememberUserFact(text: string): UserModel {
+    return this.userModel.rememberFact(text);
+  }
+
+  // ── Skills ──────────────────────────────────────────────────────────────
+
+  async refreshSkills(): Promise<{ found: number; indexed: number }> {
+    return this.skills.refresh();
+  }
+
+  listSkills(): Skill[] {
+    return this.skills.list();
+  }
+
+  async searchSkills(query: string, limit = 5): Promise<Skill[]> {
+    return this.skills.search(query, limit);
+  }
+
+  getSkill(nameOrId: string): Skill | undefined {
+    return this.skills.get(nameOrId);
+  }
+
+  async createSkill(input: {
+    name: string;
+    description: string;
+    content: string;
+    tags?: string[];
+    source?: Skill['source'];
+  }): Promise<Skill> {
+    return this.skills.create(input);
+  }
+
+  async deleteSkill(nameOrId: string): Promise<boolean> {
+    return this.skills.delete(nameOrId);
+  }
+
+  // ── Schedules ───────────────────────────────────────────────────────────
+
+  private scheduleToolApi(): ScheduleToolApi {
+    return {
+      create: async (input) => this.createSchedule(input),
+      list: () => this.listSchedules(),
+      remove: (id) => this.deleteSchedule(id),
+    };
+  }
+
+  async createSchedule(input: {
+    name: string;
+    cron: string;
+    prompt: string;
+    timezone?: string;
+    channel?: string;
+    target?: string;
+    workspace?: string;
+    mode?: Mode;
+  }): Promise<Schedule> {
+    const timezone = input.timezone || this.config.scheduler.timezone;
+    validateCron(input.cron, timezone);
+    const schedule = this.schedulesStore.create({
+      name: input.name,
+      cron: input.cron,
+      timezone,
+      prompt: input.prompt,
+      channel: input.channel || 'log',
+      target: input.target,
+      workspace: input.workspace ?? this.paths.workspace,
+      mode: input.mode ?? 'plan',
+    });
+    const nextRun = nextRunFor(schedule.cron, schedule.timezone);
+    const updated = this.schedulesStore.update(schedule.id, { nextRun }) ?? { ...schedule, nextRun };
+    if (this.scheduleRunner) this.scheduleRunner.add(updated);
+    this.logger.info('Schedule created', { id: updated.id, name: updated.name, cron: updated.cron });
+    return updated;
+  }
+
+  async createScheduleFromText(
+    text: string,
+    options: { source?: SourceInfo; timezone?: string; workspace?: string } = {},
+  ): Promise<{ schedule: Schedule; parsed: ParsedSchedule }> {
+    const provider = this.getProvider().provider;
+    const parsed = await parseScheduleFromText(provider, text, {
+      timezone: options.timezone ?? this.config.scheduler.timezone,
+      source: options.source ?? { channel: 'cli' },
+      workspace: options.workspace ?? this.paths.workspace,
+    });
+    const schedule = await this.createSchedule({
+      name: parsed.name,
+      cron: parsed.cron,
+      prompt: parsed.prompt,
+      timezone: parsed.timezone,
+      channel: parsed.channel,
+      target: parsed.target,
+      workspace: options.workspace ?? this.paths.workspace,
+      mode: parsed.mode,
+    });
+    return { schedule, parsed };
+  }
+
+  listSchedules(): Schedule[] {
+    return this.schedulesStore.list();
+  }
+
+  getSchedule(id: string): Schedule | undefined {
+    return this.schedulesStore.get(id);
+  }
+
+  setScheduleEnabled(id: string, enabled: boolean): Schedule | undefined {
+    const schedule = this.schedulesStore.get(id);
+    if (!schedule) return undefined;
+    const nextRun = enabled ? nextRunFor(schedule.cron, schedule.timezone) : undefined;
+    const updated = this.schedulesStore.update(id, { enabled, nextRun });
+    if (updated) {
+      if (this.scheduleRunner) this.scheduleRunner.update(updated);
+    }
+    return updated;
+  }
+
+  deleteSchedule(id: string): boolean {
+    if (this.scheduleRunner) return this.scheduleRunner.remove(id);
+    return this.schedulesStore.delete(id);
+  }
+
+  async runScheduleNow(id: string): Promise<string> {
+    const schedule = this.schedulesStore.get(id);
+    if (!schedule) throw new Error(`Schedule not found: ${id}`);
+    const controller = new AbortController();
+    return this.executeSchedule(schedule, controller.signal);
+  }
+
+  private async executeSchedule(schedule: Schedule, signal: AbortSignal): Promise<string> {
+    const result = await this.runText(schedule.prompt, {
+      mode: schedule.mode,
+      workspace: schedule.workspace,
+      source: { channel: schedule.channel, target: schedule.target },
+      signal,
+      approve: async () => false,
+      learn: false,
+      isScheduled: true,
+      title: `⏱ ${schedule.name}`,
+    });
+    return result.text;
+  }
+
+  startScheduler(notifier?: ScheduleNotifier): void {
+    if (this.scheduleRunner) return;
+    const effectiveNotifier = notifier ?? new ConfiguredNotifier(this.config, this.logger);
+    this.scheduleRunner = new ScheduleRunner({
+      store: this.schedulesStore,
+      executor: {
+        execute: (schedule, signal) => this.executeSchedule(schedule, signal),
+      },
+      notifier: effectiveNotifier,
+      logger: this.logger,
+    });
+    this.scheduleRunner.start();
+    // Sync next run times for schedules that were created while the runner was offline.
+    for (const schedule of this.schedulesStore.list()) {
+      if (schedule.enabled) {
+        this.schedulesStore.update(schedule.id, {
+          nextRun: nextRunFor(schedule.cron, schedule.timezone),
+        });
+      }
+    }
+  }
+
+  stopScheduler(): void {
+    this.scheduleRunner?.stop();
+    this.scheduleRunner = undefined;
+  }
+
+  // ── Learning ────────────────────────────────────────────────────────────
+
+  private handleRunComplete(completion: RunCompletion): void {
+    if (!this.config.memory.enabled && !this.config.userModel.enabled && !this.config.skills.autoCreate) {
+      return;
+    }
+    const messages = this.sessions.getMessages(completion.sessionId, 80);
+    const userTurns = messages.filter((message) => message.role === 'user').length;
+    const explicitCue = /\b(remember|preference|i prefer|my name|i use|we use|always|never|goal)\b/i.test(
+      completion.userInput,
+    );
+    const skillThreshold = this.config.skills.autoCreateAfterTools;
+    const complexTask = skillThreshold > 0 && completion.toolCount >= skillThreshold;
+    const dueForUpdate =
+      this.config.userModel.updateEveryTurns > 0 &&
+      userTurns % this.config.userModel.updateEveryTurns === 0;
+
+    if (!dueForUpdate && !explicitCue && !complexTask) return;
+    if (this.learningSessions.has(completion.sessionId)) return;
+
+    this.learningSessions.add(completion.sessionId);
+    const task = (async () => {
+      try {
+        const provider = this.getProvider().provider;
+        await this.learning.learn({
+          sessionId: completion.sessionId,
+          messages,
+          provider,
+          toolCount: completion.toolCount,
+          successful: completion.successful,
+        });
+      } catch (error) {
+        this.logger.debug('Learning pass failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        this.learningSessions.delete(completion.sessionId);
+      }
+    })();
+    this.background.add(task);
+    void task.finally(() => this.background.delete(task));
+  }
+
+  async flush(): Promise<void> {
+    while (this.background.size > 0) {
+      await Promise.allSettled([...this.background]);
+    }
+  }
+
+  // ── Status / lifecycle ─────────────────────────────────────────────────
+
+  getStatus(): EngineStatus {
+    return {
+      version: NERO_VERSION,
+      home: this.paths.home,
+      workspace: this.paths.workspace,
+      model: this.config.defaultModel,
+      mode: this.config.mode,
+      sessions: this.sessions.list({ limit: 200 }).length,
+      memories: this.memory.count(),
+      skills: this.skills.list().length,
+      schedules: this.schedulesStore.list().length,
+      providers: this.listProviders(),
+      paths: this.paths,
+    };
+  }
+
+  getRedactedConfig(): NeroConfig {
+    return redactConfig(this.config);
+  }
+
+  async dispose(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    this.stopScheduler();
+    await this.flush();
+    this.db.close();
+  }
+}

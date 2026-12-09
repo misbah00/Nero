@@ -1,0 +1,159 @@
+import type {
+  AgentEvent,
+  ApprovalRequest,
+  EngineStatus,
+  MemoryEntry,
+  MemoryKind,
+  Mode,
+  NeroConfig,
+  ProviderInfo,
+  Schedule,
+  Session,
+  Skill,
+  StoredMessage,
+  UserModel,
+} from '@nero/core';
+
+export const IPC = {
+  status: 'nero:status',
+  config: 'nero:config',
+  setModel: 'nero:model:set',
+  setDefaultMode: 'nero:mode:set',
+  sessionsList: 'nero:sessions:list',
+  sessionsCreate: 'nero:sessions:create',
+  sessionsMessages: 'nero:sessions:messages',
+  sessionsDelete: 'nero:sessions:delete',
+  sessionsMode: 'nero:sessions:mode',
+  chatStart: 'nero:chat:start',
+  chatCancel: 'nero:chat:cancel',
+  chatEvent: 'nero:chat:event',
+  approvalRequest: 'nero:approval:request',
+  approvalResolve: 'nero:approval:resolve',
+  memoryList: 'nero:memory:list',
+  memorySearch: 'nero:memory:search',
+  memoryAdd: 'nero:memory:add',
+  memoryDelete: 'nero:memory:delete',
+  userModel: 'nero:user-model',
+  userModelText: 'nero:user-model:text',
+  userModelFact: 'nero:user-model:fact',
+  skillsList: 'nero:skills:list',
+  skillsSearch: 'nero:skills:search',
+  skillsGet: 'nero:skills:get',
+  skillsCreate: 'nero:skills:create',
+  skillsDelete: 'nero:skills:delete',
+  skillsRefresh: 'nero:skills:refresh',
+  schedulesList: 'nero:schedules:list',
+  schedulesCreateText: 'nero:schedules:create-text',
+  schedulesCreate: 'nero:schedules:create',
+  schedulesRun: 'nero:schedules:run',
+  schedulesEnable: 'nero:schedules:enable',
+  schedulesDelete: 'nero:schedules:delete',
+  openExternal: 'nero:app:open-external',
+  revealPath: 'nero:app:reveal',
+} as const;
+
+export interface ChatStartRequest {
+  requestId: string;
+  prompt: string;
+  sessionId?: string;
+  mode?: Mode;
+  model?: string;
+  title?: string;
+}
+
+export interface ChatEventEnvelope {
+  requestId: string;
+  event: AgentEvent;
+}
+
+export interface ApprovalEnvelope {
+  approvalId: string;
+  request: ApprovalRequest;
+}
+
+export interface SessionMessages {
+  session: Session;
+  messages: StoredMessage[];
+}
+
+export interface ProviderList {
+  current: string;
+  providers: ProviderInfo[];
+}
+
+export interface CreateSkillRequest {
+  name: string;
+  description: string;
+  content: string;
+  tags?: string[];
+}
+
+export interface CreateScheduleRequest {
+  name: string;
+  cron: string;
+  prompt: string;
+  timezone?: string;
+  channel?: string;
+  target?: string;
+  mode?: Mode;
+}
+
+export interface NeroBridge {
+  status(): Promise<EngineStatus>;
+  config(): Promise<NeroConfig>;
+  setModel(selection: string): Promise<{ provider: string; model: string }>;
+  setDefaultMode(mode: Mode): Promise<Mode>;
+
+  sessions: {
+    list(limit?: number): Promise<Session[]>;
+    create(input: { title?: string; mode?: Mode }): Promise<Session>;
+    messages(sessionId: string, limit?: number): Promise<SessionMessages>;
+    delete(sessionId: string): Promise<boolean>;
+    setMode(sessionId: string, mode: Mode): Promise<void>;
+  };
+
+  chat: {
+    start(request: ChatStartRequest): Promise<void>;
+    cancel(requestId: string): Promise<void>;
+    onEvent(listener: (envelope: ChatEventEnvelope) => void): () => void;
+    onApproval(listener: (envelope: ApprovalEnvelope) => void): () => void;
+    resolveApproval(approvalId: string, approved: boolean): Promise<void>;
+  };
+
+  memory: {
+    list(options?: { limit?: number; kind?: MemoryKind }): Promise<MemoryEntry[]>;
+    search(query: string, limit?: number): Promise<MemoryEntry[]>;
+    add(content: string, options?: { kind?: MemoryKind; tags?: string[] }): Promise<MemoryEntry>;
+    delete(id: string): Promise<boolean>;
+    userModel(): Promise<UserModel>;
+    userModelText(): Promise<string>;
+    addUserFact(text: string): Promise<UserModel>;
+  };
+
+  skills: {
+    list(): Promise<Skill[]>;
+    search(query: string, limit?: number): Promise<Skill[]>;
+    get(name: string): Promise<Skill | undefined>;
+    create(input: CreateSkillRequest): Promise<Skill>;
+    delete(name: string): Promise<boolean>;
+    refresh(): Promise<{ found: number; indexed: number }>;
+  };
+
+  schedules: {
+    list(): Promise<Schedule[]>;
+    createFromText(text: string): Promise<{ schedule: Schedule; explanation: string }>;
+    create(input: CreateScheduleRequest): Promise<Schedule>;
+    run(id: string): Promise<string>;
+    setEnabled(id: string, enabled: boolean): Promise<Schedule | undefined>;
+    delete(id: string): Promise<boolean>;
+  };
+
+  openExternal(url: string): Promise<void>;
+  revealPath(target: string): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    nero: NeroBridge;
+  }
+}
