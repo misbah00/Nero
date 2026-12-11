@@ -146,6 +146,7 @@ export function registerDoctor(program: Command): void {
           }
         }
         const vision = engine.getStatus().vision;
+        const search = engine.getStatus().search;
         const visionProvider = vision.provider
           ? engine.listProviders().find((provider) => provider.id === vision.provider)
           : undefined;
@@ -159,6 +160,16 @@ export function registerDoctor(program: Command): void {
               : !visionProvider?.configured
                 ? `${vision.provider}/${vision.model ?? 'default'} · provider not configured (API key/base URL)`
                 : `${vision.provider}/${vision.model ?? 'default'}`,
+        });
+
+        checks.push({
+          name: 'Search',
+          status: search.enabled && search.configured ? 'ok' : 'warn',
+          detail: !search.enabled
+            ? 'disabled'
+            : !search.configured
+              ? `${search.provider} · missing ${search.provider === 'searxng' ? 'baseUrl' : 'API key'}`
+              : `${search.provider}${search.baseUrl ? ` · ${search.baseUrl}` : ''}`,
         });
 
         const gateway = config.gateway;

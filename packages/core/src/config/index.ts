@@ -54,6 +54,12 @@ export function defaultConfig(): NeroConfig {
       maxTokens: 1_024,
       timeoutMs: 60_000,
     },
+    search: {
+      enabled: true,
+      provider: 'duckduckgo',
+      maxResults: 5,
+      timeoutMs: 15_000,
+    },
     memory: {
       enabled: true,
       autoCapture: true,
@@ -116,6 +122,15 @@ export const visionSettingsSchema = z.object({
   timeoutMs: z.number().int().min(1_000).max(300_000),
 });
 
+export const searchSettingsSchema = z.object({
+  enabled: z.boolean(),
+  provider: z.enum(['duckduckgo', 'searxng', 'brave', 'tavily']),
+  baseUrl: z.string().url().optional(),
+  apiKey: z.string().optional(),
+  maxResults: z.number().int().min(1).max(20),
+  timeoutMs: z.number().int().min(1_000).max(120_000),
+});
+
 const mcpServerSchema = z
   .object({
     enabled: z.boolean().optional(),
@@ -152,6 +167,7 @@ const configSchema = z.object({
   providers: z.record(z.string(), providerSchema),
   browser: browserSettingsSchema,
   vision: visionSettingsSchema,
+  search: searchSettingsSchema,
   memory: z.object({
     enabled: z.boolean(),
     autoCapture: z.boolean(),
@@ -356,6 +372,22 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   }
   if (env.NERO_VISION_PROVIDER) merged.vision.provider = env.NERO_VISION_PROVIDER;
   if (env.NERO_VISION_MODEL) merged.vision.model = env.NERO_VISION_MODEL;
+  if (env.NERO_SEARCH_ENABLED !== undefined) {
+    merged.search.enabled = envBool(env, 'NERO_SEARCH_ENABLED', true);
+  }
+  if (env.NERO_SEARCH_PROVIDER) {
+    merged.search.provider = env.NERO_SEARCH_PROVIDER as typeof merged.search.provider;
+  }
+  if (env.NERO_SEARCH_BASE_URL) merged.search.baseUrl = env.NERO_SEARCH_BASE_URL;
+  if (env.NERO_SEARCH_API_KEY) merged.search.apiKey = env.NERO_SEARCH_API_KEY;
+  if (env.BRAVE_SEARCH_API_KEY && merged.search.provider === 'brave') {
+    merged.search.apiKey = env.BRAVE_SEARCH_API_KEY;
+  }
+  if (env.TAVILY_API_KEY && merged.search.provider === 'tavily') {
+    merged.search.apiKey = env.TAVILY_API_KEY;
+  }
+  if (env.NERO_SEARCH_MAX_RESULTS) merged.search.maxResults = Number(env.NERO_SEARCH_MAX_RESULTS);
+  if (env.NERO_SEARCH_TIMEOUT_MS) merged.search.timeoutMs = Number(env.NERO_SEARCH_TIMEOUT_MS);
 
   if (env.TELEGRAM_BOT_TOKEN) {
     merged.gateway.telegram.token = env.TELEGRAM_BOT_TOKEN;
@@ -477,6 +509,7 @@ export function redactConfig(config: NeroConfig): NeroConfig {
   if (clone.gateway.telegram.token) clone.gateway.telegram.token = 'redacted';
   if (clone.gateway.discord.token) clone.gateway.discord.token = 'redacted';
   if (clone.gateway.api.token) clone.gateway.api.token = 'redacted';
+  if (clone.search.apiKey) clone.search.apiKey = 'redacted';
   for (const server of Object.values(clone.mcp.servers)) {
     for (const key of Object.keys(server.env ?? {})) server.env![key] = 'redacted';
     for (const key of Object.keys(server.headers ?? {})) server.headers![key] = 'redacted';

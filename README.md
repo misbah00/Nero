@@ -33,6 +33,7 @@ Nero is an open-source TypeScript monorepo with one shared core engine that powe
 - **Autonomous skills.** After reusable multi-step work, Nero can write a Markdown `SKILL.md` guide to `~/.nero/skills/` and load matching skills automatically next time.
 - **MCP-native tools, resources and prompts.** Connect stdio or HTTP/SSE Model Context Protocol servers and Nero discovers their tools, resources and prompt templates, refreshes them live, routes mutating calls through approvals, and handles OAuth for remote servers.
 - **Real browser and vision.** Nero drives headless Chromium through Playwright to read JavaScript-heavy pages, fill forms, take screenshots, and ask a separate vision model about screenshots or local images.
+- **Web search and attachments.** Search the web through DuckDuckGo, Brave, Tavily or SearXNG, and drop screenshots, PDFs or code files into the composer. Attachments are extracted locally or described by vision — base64 never enters chat history.
 - **Natural-language cron.** “Every weekday at 8:30, summarize my open TODOs” becomes a persistent scheduled job delivered to the desktop, Telegram, Discord, a webhook, or the log.
 - **Model agnostic.** OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama, LM Studio and any OpenAI-compatible endpoint. Switch with `/model provider/model`.
 - **Local-first and small.** SQLite and Markdown on disk, no external database, no native build step. Runs comfortably on a 1 GB VPS.
@@ -77,6 +78,7 @@ On first launch, Nero creates `~/.nero/` with `config.json`, `nero.db`, `USER.md
 nero                 # open the interactive TUI
 nero chat            # same thing
 nero run "fix the failing tests" --mode plan
+nero run "what is wrong here?" --attach screenshot.png
 nero sessions list
 nero sessions search "deploy checklist"
 nero sessions undo
@@ -95,6 +97,7 @@ Inside the TUI:
 | `/new`, `/sessions`, `/resume [id]` | Manage conversations |
 | `/search <text>` | Search session titles and message contents |
 | `/undo` | Restore files changed by the latest run |
+| `/attach <path>`, `/detach` | Stage files for the next message or clear the list |
 | `/remember <fact>` | Store a durable memory |
 | `/memory [query]` | Browse or search memories |
 | `/skills`, `/skill <name>` | Browse, search and inspect skills |
@@ -102,7 +105,7 @@ Inside the TUI:
 | `/schedule <request>` | Create a schedule from natural language |
 | `/schedules`, `/unschedule <id>` | List and delete schedules |
 | `/mcp [tools\|resources\|prompts\|read\|prompt\|reload]` | Inspect, read or invoke MCP capabilities |
-| `/status` | Engine, model, mode, browser, vision and storage status |
+| `/status` | Engine, model, mode, browser, vision, search and storage status |
 | `/init` | Create a `NERO.md` project template |
 | `/clear`, `/quit` | Clear the transcript, exit |
 
@@ -323,6 +326,38 @@ Vision is deliberately separate from the main chat model. `browser_screenshot` a
 
 In the desktop app, **Settings → Browser & vision** edits these values, checks whether Chromium launches, and reveals the screenshot folder. `nero doctor` and `/status` report browser/vision state too. Environment overrides: `NERO_BROWSER_ENABLED`, `NERO_BROWSER_HEADLESS`, `NERO_BROWSER_EXECUTABLE`, `NERO_BROWSER_TIMEOUT_MS`, `NERO_VISION_ENABLED`, `NERO_VISION_PROVIDER`, `NERO_VISION_MODEL`.
 
+## Web search and attachments
+
+`web_search` returns ranked titles, URLs and snippets and is enabled by default. DuckDuckGo works without a key as a best-effort fallback; Brave and Tavily are API-key providers, and SearXNG points at a self-hosted instance. Results are untrusted web content: Nero treats snippets as reference data and verifies important claims before acting on them.
+
+| Provider | Requirements | Notes |
+| --- | --- | --- |
+| `duckduckgo` | none | Default. Scrapes the HTML endpoint; may rate-limit or change markup. |
+| `brave` | `apiKey` (or `BRAVE_SEARCH_API_KEY`) | Free tier available; most reliable general web results. |
+| `tavily` | `apiKey` (or `TAVILY_API_KEY`) | Search API tuned for agents; returns extracted content snippets. |
+| `searxng` | `baseUrl` | Any instance with the JSON API enabled. |
+
+```jsonc
+{
+  "search": {
+    "enabled": true,
+    "provider": "duckduckgo",
+    "maxResults": 5,
+    "timeoutMs": 15000
+  }
+}
+```
+
+Set `baseUrl` to override the endpoint (useful for a proxy or test fixture). Environment overrides: `NERO_SEARCH_ENABLED`, `NERO_SEARCH_PROVIDER`, `NERO_SEARCH_BASE_URL`, `NERO_SEARCH_API_KEY`, `NERO_SEARCH_MAX_RESULTS`, `NERO_SEARCH_TIMEOUT_MS`. Disabling search removes the `web_search` tool immediately, even in a running app. The desktop app exposes the same settings under **Settings → Web search**, and `nero doctor`/`/status` show the active provider.
+
+Attachments let you hand Nero a screenshot, a PDF or a text/code file directly:
+
+- **Desktop:** drop files onto the composer or click **📎 Attach**. Chips show what will be sent and can be removed before submitting.
+- **TUI:** `/attach path/to/file` (repeatable), `/detach` to clear. The staged list is shown above the prompt.
+- **CLI:** `nero run "explain this" --attach diagram.png -a notes.md`.
+
+Limits are 8 files per message, 20 MB per file, 40 000 characters per text/PDF attachment and 60 000 characters of total extracted context. Text and code are read as UTF-8; PDFs are extracted with `unpdf`; images require vision and are described by the vision model. Only the description/extracted text is stored with the message and re-expanded into model history later — base64 image data never enters the conversation, the database, or the main model request. The original local path is kept as metadata. Sending attachments with an empty prompt is allowed and uses “Please analyze the attached file(s).”
+
 ## Scheduler
 
 Schedules are cron jobs persisted in SQLite, managed in natural language or raw cron. Each run starts a fresh session (default Plan mode unless you explicitly request Build), and the result is delivered to the chosen channel.
@@ -459,6 +494,11 @@ Key environment variables (see `.env.example` for all):
 | `NERO_BROWSER_TIMEOUT_MS` | `30000` | Browser action/navigation timeout |
 | `NERO_VISION_ENABLED` | `true` | Enable `view_image` and screenshot descriptions |
 | `NERO_VISION_PROVIDER` / `NERO_VISION_MODEL` | default model | Dedicated multimodal provider/model |
+| `NERO_SEARCH_ENABLED` | `true` | Register the `web_search` tool |
+| `NERO_SEARCH_PROVIDER` | `duckduckgo` | `duckduckgo`, `brave`, `tavily` or `searxng` |
+| `NERO_SEARCH_BASE_URL` | provider default | SearXNG instance or endpoint override |
+| `NERO_SEARCH_API_KEY` | none | Brave/Tavily key (`BRAVE_SEARCH_API_KEY`/`TAVILY_API_KEY` also work) |
+| `NERO_SEARCH_MAX_RESULTS` / `NERO_SEARCH_TIMEOUT_MS` | `5` / `15000` | Result count and request timeout |
 | `NERO_API_ENABLED` | `false` | Start the HTTP API |
 | `NERO_API_HOST` / `NERO_API_PORT` | `127.0.0.1` / `8787` | API bind address |
 | `NERO_API_TOKEN` | none | Bearer token; implies API enabled |
@@ -507,7 +547,7 @@ npm run desktop        # Vite + Electron dev
 - `playwright-core` stays external in the Electron main bundle because it resolves `browsers.json` relative to its own package
 - Vitest for unit and integration tests
 
-Tests cover config merging/redaction, SQLite/FTS memory, the engine lifecycle, file tools and sandboxing, providers with mocked streams, MCP stdio discovery/calls/resources/prompts, OAuth discovery/registration/PKCE/token refresh, browser navigation/snapshots/typing/screenshots against a local page, vision requests for OpenAI-compatible and Anthropic endpoints, and cron helpers.
+Tests cover config merging/redaction, SQLite/FTS memory, the engine lifecycle, file tools and sandboxing, providers with mocked streams, MCP stdio discovery/calls/resources/prompts, OAuth discovery/registration/PKCE/token refresh, browser navigation/snapshots/typing/screenshots against a local page, vision requests for OpenAI-compatible and Anthropic endpoints, web search providers against a local HTTP fixture, attachment extraction (text, PDF, image-vision), attachment persistence/context expansion, and cron helpers.
 
 ## Security notes
 

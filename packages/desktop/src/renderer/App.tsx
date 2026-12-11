@@ -11,7 +11,7 @@ import type {
   Session,
   StoredMessage,
 } from '@nero/core';
-import type { ApprovalEnvelope, ChatEventEnvelope, ProviderList } from '../shared/ipc';
+import type { ApprovalEnvelope, ChatEventEnvelope, PickedAttachment, ProviderList } from '../shared/ipc';
 import { Sidebar, type View } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
 import { ContextPanel } from './components/ContextPanel';
@@ -24,10 +24,18 @@ import { McpView } from './views/McpView';
 import { SettingsView } from './views/SettingsView';
 import { ApprovalModal } from './components/ApprovalModal';
 
+export interface UiAttachment {
+  name: string;
+  path?: string;
+  size?: number;
+  kind: 'image' | 'text' | 'pdf';
+}
+
 export interface UiMessage {
   id: string;
   role: 'user' | 'assistant' | 'tool' | 'notice' | 'error' | 'reasoning' | 'plan';
   content: string;
+  attachments?: UiAttachment[];
   name?: string;
   args?: string;
   isError?: boolean;
@@ -45,7 +53,18 @@ function mapStoredMessages(messages: StoredMessage[]): UiMessage[] {
   const items: UiMessage[] = [];
   for (const message of messages) {
     if (message.role === 'user') {
-      items.push({ id: message.id, role: 'user', content: message.content, createdAt: message.createdAt });
+      items.push({
+        id: message.id,
+        role: 'user',
+        content: message.content,
+        attachments: message.attachments?.map((attachment) => ({
+          name: attachment.name,
+          path: attachment.path,
+          size: attachment.size,
+          kind: attachment.kind,
+        })),
+        createdAt: message.createdAt,
+      });
     } else if (message.role === 'assistant') {
       if (message.reasoning?.trim()) {
         items.push({
@@ -461,9 +480,10 @@ export function App(): React.ReactElement {
   }, [messages]);
 
   const send = useCallback(
-    async (prompt: string) => {
+    async (prompt: string, files: PickedAttachment[] = []) => {
       const text = prompt.trim();
-      if (!text || busyRef.current) return;
+      const attachments = files.filter((file) => file.path);
+      if ((!text && attachments.length === 0) || busyRef.current) return;
       let session = currentSessionRef.current;
       try {
         if (!session) {
@@ -483,7 +503,18 @@ export function App(): React.ReactElement {
         setView('chat');
         setMessages((previous) => [
           ...previous,
-          { id: `user-${Date.now()}`, role: 'user', content: text, createdAt: new Date().toISOString() },
+          {
+            id: `user-${Date.now()}`,
+            role: 'user',
+            content: text,
+            attachments: attachments.map((file) => ({
+              name: file.name,
+              path: file.path,
+              size: file.size,
+              kind: file.kind,
+            })),
+            createdAt: new Date().toISOString(),
+          },
         ]);
         await window.nero.chat.start({
           requestId,
@@ -492,6 +523,7 @@ export function App(): React.ReactElement {
           mode: modeRef.current,
           model: modelRef.current,
           title: session.title,
+          attachments: attachments.map((file) => ({ path: file.path, name: file.name })),
         });
       } catch (error) {
         setBusy(false);
@@ -753,7 +785,7 @@ export function App(): React.ReactElement {
                 messages={messages}
                 busy={busy}
                 mode={mode}
-                onSend={(value) => void send(value)}
+                onSend={(value, attachments) => void send(value, attachments)}
                 onStop={() => void stop()}
                 onCommand={(value) => void runCommand(value)}
                 sessionId={currentSession?.id}
@@ -836,6 +868,12 @@ export function App(): React.ReactElement {
                 const next = await window.nero.updateVisionSettings(patch);
                 await refreshStatus();
                 toast('Vision settings saved.');
+                return next;
+              }}
+              onUpdateSearch={async (patch) => {
+                const next = await window.nero.updateSearchSettings(patch);
+                await refreshStatus();
+                toast('Web search settings saved.');
                 return next;
               }}
               onCheckBrowser={async () => {

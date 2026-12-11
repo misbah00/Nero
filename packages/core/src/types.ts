@@ -4,9 +4,34 @@ export type Mode = 'build' | 'plan';
 
 export type Channel = 'cli' | 'telegram' | 'discord' | 'desktop' | 'webhook' | 'log' | (string & {});
 
+export type AttachmentKind = 'image' | 'text' | 'pdf';
+
+/** Metadata and extracted context for a file the user attached to a message. */
+export interface MessageAttachment {
+  name: string;
+  /** Absolute path on the machine that received the attachment. */
+  path?: string;
+  kind: AttachmentKind;
+  mimeType: string;
+  size: number;
+  /**
+   * Vision description or extracted text used in model context. Kept out of
+   * the visible message bubble and never sent upstream as base64.
+   */
+  content?: string;
+}
+
+export interface AttachmentInput {
+  path: string;
+  /** Display name override. Defaults to the basename. */
+  name?: string;
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'tool';
   content: string;
+  /** Files supplied by the user with this message. */
+  attachments?: MessageAttachment[];
   /** Tool calls requested by an assistant turn. */
   toolCalls?: ToolCall[];
   /** Set on tool result messages. */
@@ -105,6 +130,29 @@ export interface VisionStatus {
   enabled: boolean;
   provider?: string;
   model?: string;
+}
+
+export type SearchProvider = 'duckduckgo' | 'searxng' | 'brave' | 'tavily';
+
+export interface SearchSettings {
+  enabled: boolean;
+  provider: SearchProvider;
+  /** SearXNG instance URL, or an override for the other providers (useful for proxies/tests). */
+  baseUrl?: string;
+  /** Brave or Tavily API key. DuckDuckGo and SearXNG do not need one. */
+  apiKey?: string;
+  maxResults: number;
+  timeoutMs: number;
+}
+
+export interface SearchStatus {
+  enabled: boolean;
+  provider: SearchProvider;
+  /** True when the provider has everything it needs (an API key or a base URL). */
+  configured: boolean;
+  /** True when an API key is stored (never exposes the key itself). */
+  hasApiKey: boolean;
+  baseUrl?: string;
 }
 
 /** Partial general-settings patch accepted by engines/UIs (desktop Settings, CLI). */
@@ -302,6 +350,7 @@ export interface NeroConfig {
   providers: Record<string, ProviderSettings>;
   browser: BrowserSettings;
   vision: VisionSettings;
+  search: SearchSettings;
   memory: MemorySettings;
   userModel: UserModelSettings;
   skills: SkillSettings;

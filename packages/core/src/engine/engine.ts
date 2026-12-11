@@ -5,6 +5,7 @@ import type {
   ApprovalDecision,
   ApprovalHandler,
   ApprovalRule,
+  AttachmentInput,
   BrowserSettings,
   BrowserStatus,
   CheckpointSummary,
@@ -22,6 +23,8 @@ import type {
   ModelSelection,
   NeroConfig,
   Schedule,
+  SearchSettings,
+  SearchStatus,
   Session,
   Skill,
   SourceInfo,
@@ -37,6 +40,7 @@ import {
   persistConfigPatch,
   persistConfigSection,
   redactConfig,
+  searchSettingsSchema,
   visionSettingsSchema,
   type LoadedConfig,
   LOCAL_PROVIDERS,
@@ -58,11 +62,14 @@ import { SkillsService, type ImportSkillsInput } from '../skills/skills-service.
 import { Agent, type RunCompletion } from '../agent/agent.js';
 import { ToolRegistry } from '../tools/index.js';
 import { createBrowserTools, createVisionTools } from '../tools/browser-tools.js';
+import { createSearchTools } from '../tools/search-tools.js';
 import { McpListResourcesTool, McpReadResourceTool, McpTool } from '../tools/mcp-tools.js';
 import { McpManager, type McpOAuthLoginRequest } from '../mcp/mcp-manager.js';
 import { McpAuthStore, type McpOAuthLogin } from '../mcp/mcp-auth.js';
 import { BrowserService } from '../browser/browser-service.js';
 import { VisionService } from '../vision/vision-service.js';
+import { SearchService } from '../search/search-service.js';
+import { AttachmentService } from '../attachments/attachment-service.js';
 import {
   createEmbeddingProvider,
   createProvider,
@@ -104,6 +111,8 @@ export interface ChatOptions {
   isScheduled?: boolean;
   workspace?: string;
   title?: string;
+  /** Files to attach to this turn (desktop, CLI run, API). */
+  attachments?: AttachmentInput[];
 }
 
 export interface RunTextResult {
@@ -135,6 +144,7 @@ export interface EngineStatus {
   mcp: McpServerStatus[];
   browser: BrowserStatus;
   vision: VisionStatus;
+  search: SearchStatus;
   paths: NeroPaths;
 }
 
@@ -163,6 +173,8 @@ export class NeroEngine {
   readonly mcp: McpManager;
   readonly browser: BrowserService;
   readonly vision: VisionService;
+  readonly search: SearchService;
+  readonly attachments: AttachmentService;
 
   private readonly db: NeroDatabase;
   private readonly learning: LearningService;
@@ -171,6 +183,7 @@ export class NeroEngine {
   private readonly learningSessions = new Set<string>();
   private readonly mcpToolNames = new Set<string>();
   private readonly browserToolNames = new Set<string>();
+  private readonly searchToolNames = new Set<string>();
   private scheduleRunner?: ScheduleRunner;
   private closed = false;
 
@@ -191,6 +204,8 @@ export class NeroEngine {
     mcp: McpManager,
     browser: BrowserService,
     vision: VisionService,
+    search: SearchService,
+    attachments: AttachmentService,
   ) {
     this.config = config;
     this.paths = paths;
@@ -208,6 +223,8 @@ export class NeroEngine {
     this.mcp = mcp;
     this.browser = browser;
     this.vision = vision;
+    this.search = search;
+    this.attachments = attachments;
   }
 
   static async create(options: NeroEngineOptions = {}): Promise<NeroEngine> {
@@ -270,6 +287,8 @@ export class NeroEngine {
       logger,
     });
     const vision = new VisionService({ config: loaded.config, logger });
+    const search = new SearchService({ config: loaded.config, logger });
+    const attachments = new AttachmentService({ vision, logger });
 
     const engine = new NeroEngine(
       loaded.config,
@@ -288,10 +307,13 @@ export class NeroEngine {
       mcp,
       browser,
       vision,
+      search,
+      attachments,
     );
 
     engine.configureEmbeddings();
     engine.syncBrowserTools();
+    engine.syncSearchTools();
     mcp.onToolsChanged = (descriptors) => engine.syncMcpTools(descriptors);
     try {
       await skills.refresh();
@@ -462,6 +484,22 @@ export class NeroEngine {
     };
   }
 
+  /** Persist web search settings and add/remove the tool immediately. */
+  updateSearchSettings(patch: Partial<SearchSettings>): SearchStatus {
+    let parsed: SearchSettings;
+    try {
+      const next = { ...this.config.search, ...patch };
+      if (patch.apiKey === undefined) next.apiKey = this.config.search.apiKey;
+      parsed = searchSettingsSchema.parse(next);
+    } catch (error) {
+      throw new Error(`Invalid search settings: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    Object.assign(this.config.search, parsed);
+    persistConfigSection(this.paths, 'search', { ...this.config.search });
+    this.syncSearchTools();
+    return this.search.status();
+  }
+
   /** Launch Chromium once to verify that the configured browser works. */
   async checkBrowser(): Promise<BrowserStatus> {
     await this.browser.probe();
@@ -626,6 +664,17 @@ export class NeroEngine {
     }
   }
 
+  /** Add or remove the web_search tool after settings change. */
+  private syncSearchTools(): void {
+    for (const name of this.searchToolNames) this.tools.remove(name);
+    this.searchToolNames.clear();
+    if (!this.config.search.enabled) return;
+    for (const tool of createSearchTools()) {
+      this.tools.set(tool);
+      this.searchToolNames.add(tool.definition.name);
+    }
+  }
+
   async *chat(input: string, options: ChatOptions = {}): AsyncGenerator<AgentEvent> {
     if (this.closed) {
       yield { type: 'error', message: 'Nero engine is closed.' };
@@ -700,6 +749,8 @@ export class NeroEngine {
         mcpInstructions: () => this.mcp.instructions(),
         browser: this.config.browser.enabled ? this.browser : undefined,
         vision: this.config.vision.enabled ? this.vision : undefined,
+        search: this.config.search.enabled ? this.search : undefined,
+        attachments: this.attachments,
         screenshotDir: this.paths.screenshotsDir,
       },
       session,
@@ -710,6 +761,7 @@ export class NeroEngine {
       approve,
       learn: options.learn ?? true,
       isScheduled: options.isScheduled ?? false,
+      attachments: options.attachments,
     });
 
     yield* agent.run(input);
@@ -1012,6 +1064,7 @@ export class NeroEngine {
         provider: visionInfo?.provider,
         model: visionInfo?.model,
       },
+      search: this.search.status(),
       paths: this.paths,
     };
   }

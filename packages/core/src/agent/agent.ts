@@ -2,8 +2,10 @@ import type {
   AgentEvent,
   AgentUsage,
   ApprovalHandler,
+  AttachmentInput,
   ChatMessage,
   LLMProvider,
+  MessageAttachment,
   Mode,
   NeroConfig,
   Session,
@@ -20,6 +22,9 @@ import type { ScheduleToolApi, ToolContext } from '../tools/types.js';
 import type { ToolRegistry } from '../tools/index.js';
 import type { BrowserService } from '../browser/browser-service.js';
 import type { VisionService } from '../vision/vision-service.js';
+import type { SearchService } from '../search/search-service.js';
+import type { AttachmentService } from '../attachments/attachment-service.js';
+import { renderAttachmentContext } from '../attachments/attachment-service.js';
 import { buildSystemPrompt } from './prompts.js';
 import { readProjectInstructions } from './context.js';
 import { estimateTokens, titleFromPrompt, truncate } from '../util/text.js';
@@ -53,6 +58,10 @@ export interface AgentDependencies {
   browser?: BrowserService;
   /** Vision model used by browser screenshots and view_image. */
   vision?: VisionService;
+  /** Web search used by the web_search tool. */
+  search?: SearchService;
+  /** Converts user file attachments into text/vision context. */
+  attachments?: AttachmentService;
   screenshotDir?: string;
 }
 
@@ -66,6 +75,8 @@ export interface AgentOptions {
   approve: ApprovalHandler;
   learn?: boolean;
   isScheduled?: boolean;
+  /** Files to attach to this user turn. */
+  attachments?: AttachmentInput[];
 }
 
 interface ChatTurnResult {
@@ -234,6 +245,7 @@ export class Agent {
   private readonly approve: ApprovalHandler;
   private readonly learn: boolean;
   private readonly isScheduled: boolean;
+  private readonly attachmentInputs: AttachmentInput[];
 
   private usage: AgentUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, steps: 0 };
   private toolCount = 0;
@@ -251,6 +263,7 @@ export class Agent {
     this.approve = options.approve;
     this.learn = options.learn ?? true;
     this.isScheduled = options.isScheduled ?? false;
+    this.attachmentInputs = options.attachments ?? [];
   }
 
   /**
@@ -285,8 +298,8 @@ export class Agent {
   }
 
   private async *runInternal(input: string): AsyncGenerator<AgentEvent> {
-    const prompt = input.trim();
-    if (!prompt) {
+    const rawPrompt = input.trim();
+    if (!rawPrompt && this.attachmentInputs.length === 0) {
       yield { type: 'error', message: 'Message cannot be empty.' };
       return;
     }
@@ -298,13 +311,33 @@ export class Agent {
       return;
     }
 
+    let attachments: MessageAttachment[] = [];
+    if (this.attachmentInputs.length > 0) {
+      if (!this.deps.attachments) {
+        yield { type: 'error', message: 'Attachments are not available in this environment.' };
+        return;
+      }
+      try {
+        attachments = await this.deps.attachments.prepare(this.attachmentInputs, { signal: this.signal });
+      } catch (error) {
+        yield {
+          type: 'error',
+          message: error instanceof Error ? error.message : String(error),
+          sessionId: newSession.id,
+        };
+        return;
+      }
+    }
+    const prompt = rawPrompt || 'Please analyze the attached file(s).';
+    const titleSource = rawPrompt || attachments.map((attachment) => attachment.name).join(', ');
+
     if (newSession.mode !== this.mode) {
       sessionStore.update(newSession.id, { mode: this.mode });
     }
 
     let title = newSession.title;
     if (!title || title === 'New conversation') {
-      title = titleFromPrompt(prompt);
+      title = titleFromPrompt(titleSource);
       sessionStore.update(newSession.id, { title });
       yield { type: 'title', title };
     }
@@ -318,7 +351,11 @@ export class Agent {
       model: this.provider.model,
     };
 
-    const userMessage: ChatMessage = { role: 'user', content: prompt };
+    const userMessage: ChatMessage = {
+      role: 'user',
+      content: prompt,
+      attachments: attachments.length > 0 ? attachments : undefined,
+    };
     sessionStore.appendMessage(newSession.id, userMessage);
 
     const [memories, skills, projectInstructions] = await Promise.all([
@@ -438,6 +475,7 @@ export class Agent {
               schedules: this.deps.schedules,
               browser: this.deps.browser,
               vision: this.deps.vision,
+              search: this.deps.search,
               screenshotDir: this.deps.screenshotDir,
               logger,
             };
@@ -537,9 +575,12 @@ export class Agent {
   }
 
   private toChatMessage(message: StoredMessage): ChatMessage {
+    const attachmentContext =
+      message.role === 'user' ? renderAttachmentContext(message.attachments) : '';
     return {
       role: message.role,
-      content: message.content,
+      content: attachmentContext ? `${message.content}\n\n${attachmentContext}` : message.content,
+      attachments: message.attachments,
       toolCalls: message.toolCalls,
       toolCallId: message.toolCallId,
       name: message.name,

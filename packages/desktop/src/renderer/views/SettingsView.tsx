@@ -9,6 +9,8 @@ import type {
   NeroConfig,
   ProviderInfo,
   ProviderSettings,
+  SearchSettings,
+  SearchStatus,
   VisionSettings,
   VisionStatus,
 } from '@nero/core';
@@ -42,6 +44,7 @@ export function SettingsView(props: {
   onUpdateProvider: (id: string, settings: ProviderSettings) => Promise<void>;
   onUpdateBrowser: (patch: Partial<BrowserSettings>) => Promise<BrowserStatus>;
   onUpdateVision: (patch: Partial<VisionSettings>) => Promise<VisionStatus>;
+  onUpdateSearch: (patch: Partial<SearchSettings>) => Promise<SearchStatus>;
   onCheckBrowser: () => Promise<BrowserStatus>;
   onFetchModels: (id: string, overrides: { baseUrl?: string; apiKey?: string }) => Promise<string[]>;
   onReloadMcp: () => Promise<void>;
@@ -118,6 +121,14 @@ export function SettingsView(props: {
     model: props.config?.vision.model,
     maxTokens: props.config?.vision.maxTokens ?? 1_024,
     timeoutMs: props.config?.vision.timeoutMs ?? 60_000,
+  }));
+  const [searchDraft, setSearchDraft] = useState<SearchSettings>(() => ({
+    enabled: props.config?.search.enabled ?? true,
+    provider: props.config?.search.provider ?? 'duckduckgo',
+    baseUrl: props.config?.search.baseUrl,
+    apiKey: props.config?.search.apiKey === 'redacted' ? '' : props.config?.search.apiKey,
+    maxResults: props.config?.search.maxResults ?? 5,
+    timeoutMs: props.config?.search.timeoutMs ?? 15_000,
   }));
 
   const updateDraft = (id: string, patch: Partial<ProviderDraft>) => {
@@ -246,6 +257,33 @@ export function SettingsView(props: {
     }
   };
 
+  const saveSearch = async () => {
+    setBusyId('__search__');
+    try {
+      const apiKey = searchDraft.apiKey?.trim() ?? '';
+      const keepKey =
+        !apiKey &&
+        props.status.search.provider === searchDraft.provider &&
+        props.status.search.hasApiKey;
+      const status = await props.onUpdateSearch({
+        ...searchDraft,
+        baseUrl: searchDraft.baseUrl?.trim() || undefined,
+        apiKey: keepKey ? undefined : apiKey,
+      });
+      setNotice(
+        status.enabled
+          ? status.configured
+            ? `Web search saved: ${status.provider}${status.baseUrl ? ` · ${status.baseUrl}` : ''}.`
+            : `Web search saved, but ${status.provider} still needs ${status.provider === 'searxng' ? 'a base URL' : 'an API key'}.`
+          : 'Web search disabled. The web_search tool was removed.',
+      );
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyId('');
+    }
+  };
+
   return (
     <div className="panel-page">
       <header className="page-head">
@@ -344,6 +382,103 @@ export function SettingsView(props: {
         <div className="form-row end">
           <button className="button small" disabled={busyId === '__general__'} onClick={() => void saveGeneral()}>
             {busyId === '__general__' ? 'Saving…' : 'Save engine settings'}
+          </button>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-title">Web search</div>
+        <p className="card-note">
+          The <code>web_search</code> tool returns titles, URLs and snippets. DuckDuckGo works without a key as a best-effort
+          fallback; Brave, Tavily and a self-hosted SearXNG instance are more reliable. Search results are untrusted web
+          content, so Nero verifies them before acting.
+        </p>
+        <div className="kv-grid">
+          <div>
+            <span className="kv-label">Status</span>
+            <span>
+              {props.status.search.enabled
+                ? props.status.search.configured
+                  ? `enabled · ${props.status.search.provider}`
+                  : `enabled · ${props.status.search.provider} needs configuration`
+                : 'disabled'}
+            </span>
+          </div>
+          <div>
+            <span className="kv-label">Endpoint</span>
+            <span>{props.status.search.baseUrl ?? 'provider default'}</span>
+          </div>
+        </div>
+        <div className="form-grid" style={{ marginTop: 16 }}>
+          <label>
+            Web search
+            <select
+              value={String(searchDraft.enabled)}
+              onChange={(e) => setSearchDraft((value) => ({ ...value, enabled: e.target.value === 'true' }))}
+            >
+              <option value="true">Enabled</option>
+              <option value="false">Disabled</option>
+            </select>
+          </label>
+          <label>
+            Provider
+            <select
+              value={searchDraft.provider}
+              onChange={(e) =>
+                setSearchDraft((value) => ({
+                  ...value,
+                  provider: e.target.value as SearchSettings['provider'],
+                }))
+              }
+            >
+              <option value="duckduckgo">DuckDuckGo (no key)</option>
+              <option value="brave">Brave Search API</option>
+              <option value="tavily">Tavily</option>
+              <option value="searxng">SearXNG (self-hosted)</option>
+            </select>
+          </label>
+          <label>
+            Base URL (SearXNG, or an override)
+            <input
+              value={searchDraft.baseUrl ?? ''}
+              onChange={(e) => setSearchDraft((value) => ({ ...value, baseUrl: e.target.value }))}
+              placeholder={searchDraft.provider === 'searxng' ? 'https://searx.example.com' : 'provider default'}
+            />
+          </label>
+          <label>
+            API key (Brave or Tavily)
+            <input
+              type="password"
+              value={searchDraft.apiKey ?? ''}
+              onChange={(e) => setSearchDraft((value) => ({ ...value, apiKey: e.target.value }))}
+              placeholder={props.status.search.hasApiKey ? 'saved — leave blank to keep' : 'not set'}
+            />
+          </label>
+          <label>
+            Results per search
+            <input
+              type="number"
+              min={1}
+              max={20}
+              value={searchDraft.maxResults}
+              onChange={(e) => setSearchDraft((value) => ({ ...value, maxResults: Number(e.target.value) }))}
+            />
+          </label>
+          <label>
+            Search timeout (ms)
+            <input
+              type="number"
+              min={1000}
+              max={120000}
+              step={1000}
+              value={searchDraft.timeoutMs}
+              onChange={(e) => setSearchDraft((value) => ({ ...value, timeoutMs: Number(e.target.value) }))}
+            />
+          </label>
+        </div>
+        <div className="form-row end">
+          <button className="button small" disabled={busyId === '__search__'} onClick={() => void saveSearch()}>
+            {busyId === '__search__' ? 'Saving…' : 'Save search settings'}
           </button>
         </div>
       </section>

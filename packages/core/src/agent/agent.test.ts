@@ -324,3 +324,130 @@ describe('agent mode enforcement', () => {
     }
   });
 });
+
+describe('message attachments', () => {
+  it('extracts files, persists metadata and sends only text context to the model', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-agent-ws-');
+    const bodies: Array<Record<string, unknown>> = [];
+    const image = path.join(workspace, 'diagram.png');
+    writeFileSync(
+      image,
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    );
+    const notes = path.join(workspace, 'notes.txt');
+    writeFileSync(notes, 'the secret word is PINEAPPLE');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (input.includes('/embeddings')) {
+          return new Response(JSON.stringify({ data: [{ index: 0, embedding: [0.1, 0.2, 0.3] }] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        bodies.push(body);
+        const serialized = JSON.stringify(body);
+        if (serialized.includes('Describe this image')) {
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { role: 'assistant', content: 'A pixel diagram.' } }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return sse([text('I read both attachments.'), finish('stop')]);
+      }),
+    );
+
+    let engine = await createEngine(home, workspace);
+    let sessionId = '';
+    try {
+      engine.updateVisionSettings({ enabled: true, provider: 'openai', model: 'vision-test' });
+      const session = engine.createSession({ mode: 'build', workspace });
+      sessionId = session.id;
+      const events = await collect(
+        engine.chat('', {
+          sessionId,
+          learn: false,
+          approve: async () => true,
+          attachments: [{ path: notes }, { path: image }],
+        }),
+      );
+      expect(events.some((event) => event.type === 'error')).toBe(false);
+
+      const stored = engine.getMessages(sessionId);
+      expect(stored[0]).toMatchObject({
+        role: 'user',
+        content: 'Please analyze the attached file(s).',
+      });
+      expect(stored[0]?.attachments).toHaveLength(2);
+      expect(stored[0]?.attachments?.[0]).toMatchObject({
+        name: 'notes.txt',
+        kind: 'text',
+        mimeType: 'text/plain',
+      });
+      expect(stored[0]?.attachments?.[0]?.content).toContain('PINEAPPLE');
+      expect(stored[0]?.attachments?.[1]).toMatchObject({
+        name: 'diagram.png',
+        kind: 'image',
+        mimeType: 'image/png',
+      });
+      expect(stored[0]?.attachments?.[1]?.content).toBe('A pixel diagram.');
+
+      const chatBody = bodies.at(-1);
+      const messages = (chatBody?.messages ?? []) as Array<{ role: string; content: string }>;
+      const userTurn = messages.filter((message) => message.role === 'user').at(-1);
+      expect(userTurn?.content).toContain('<attachments>');
+      expect(userTurn?.content).toContain('PINEAPPLE');
+      expect(userTurn?.content).toContain('A pixel diagram.');
+      expect(JSON.stringify(chatBody)).not.toContain('iVBOR');
+      expect(engine.getSession(sessionId)?.title).toContain('notes.txt');
+    } finally {
+      await engine.dispose();
+    }
+
+    engine = await createEngine(home, workspace);
+    try {
+      const reopened = engine.getMessages(sessionId);
+      expect(reopened[0]?.attachments?.[0]?.name).toBe('notes.txt');
+      expect(reopened[0]?.attachments?.[1]?.content).toBe('A pixel diagram.');
+      expect(reopened[0]?.content).toBe('Please analyze the attached file(s).');
+    } finally {
+      await engine.dispose();
+    }
+  });
+
+  it('reports attachment errors without appending a user message', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-agent-ws-');
+    vi.stubGlobal(
+      'fetch',
+      mockProvider([() => sse([text('unused'), finish('stop')])]),
+    );
+    const engine = await createEngine(home, workspace);
+    try {
+      const session = engine.createSession({ mode: 'build', workspace });
+      const events = await collect(
+        engine.chat('', {
+          sessionId: session.id,
+          learn: false,
+          approve: async () => true,
+          attachments: [{ path: path.join(workspace, 'missing.txt') }],
+        }),
+      );
+      expect(events.find((event) => event.type === 'error')).toMatchObject({
+        type: 'error',
+        message: expect.stringContaining('not found'),
+      });
+      expect(engine.getMessages(session.id)).toHaveLength(0);
+    } finally {
+      await engine.dispose();
+    }
+  });
+});

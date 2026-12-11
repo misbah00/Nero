@@ -1,10 +1,11 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   ApprovalScope,
   BrowserSettings,
   GeneralSettingsPatch,
   Mode,
   ProviderSettings,
+  SearchSettings,
   VisionSettings,
 } from '@nero/core';
 import { IPC } from '../shared/ipc';
@@ -31,7 +32,11 @@ const bridge: NeroBridge = {
     ipcRenderer.invoke(IPC.updateBrowserSettings, patch),
   updateVisionSettings: (patch: Partial<VisionSettings>) =>
     ipcRenderer.invoke(IPC.updateVisionSettings, patch),
+  updateSearchSettings: (patch: Partial<SearchSettings>) =>
+    ipcRenderer.invoke(IPC.updateSearchSettings, patch),
   checkBrowser: () => ipcRenderer.invoke(IPC.checkBrowser),
+  pickAttachments: () => ipcRenderer.invoke(IPC.attachmentsPick),
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
   listProviderModels: (id: string, overrides?: { baseUrl?: string; apiKey?: string }) =>
     ipcRenderer.invoke(IPC.listProviderModels, id, overrides),
   reloadMcp: () => ipcRenderer.invoke(IPC.mcpReload),

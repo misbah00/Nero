@@ -1,7 +1,54 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Mode } from '@nero/core';
-import type { UiMessage } from '../App';
+import type { PickedAttachment } from '../../shared/ipc';
+import type { UiAttachment, UiMessage } from '../App';
 import { Markdown } from '../components/Markdown';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function attachmentKind(name: string): PickedAttachment['kind'] {
+  const extension = name.split('.').pop()?.toLowerCase() ?? '';
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extension)) return 'image';
+  if (extension === 'pdf') return 'pdf';
+  return 'text';
+}
+
+function AttachmentChips(props: {
+  attachments: UiAttachment[];
+  onRemove?: (index: number) => void;
+}): React.ReactElement {
+  return (
+    <div className="attachment-chips">
+      {props.attachments.map((attachment, index) => (
+        <span
+          className="attachment-chip"
+          key={`${attachment.path ?? attachment.name}-${index}`}
+          title={attachment.path ?? attachment.name}
+        >
+          <span className={`attachment-kind ${attachment.kind}`}>
+            {attachment.kind === 'image' ? 'IMG' : attachment.kind === 'pdf' ? 'PDF' : 'TXT'}
+          </span>
+          <span className="attachment-name">{attachment.name}</span>
+          {attachment.size ? <span className="attachment-size">{formatBytes(attachment.size)}</span> : null}
+          {props.onRemove ? (
+            <button
+              type="button"
+              className="attachment-remove"
+              title={`Remove ${attachment.name}`}
+              onClick={() => props.onRemove?.(index)}
+            >
+              ×
+            </button>
+          ) : null}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 const SUGGESTIONS = [
   {
@@ -54,7 +101,10 @@ function MessageItem({ message }: { message: UiMessage }): React.ReactElement {
     return (
       <div className="message user">
         <div className="avatar user-avatar">❯</div>
-        <div className="bubble">{message.content}</div>
+        <div className="bubble">
+          {message.content ? <div className="bubble-text">{message.content}</div> : null}
+          {message.attachments?.length ? <AttachmentChips attachments={message.attachments} /> : null}
+        </div>
       </div>
     );
   }
@@ -119,7 +169,7 @@ export function ChatView(props: {
   messages: UiMessage[];
   busy: boolean;
   mode: Mode;
-  onSend: (value: string) => void;
+  onSend: (value: string, attachments: PickedAttachment[]) => void;
   onStop: () => void;
   onCommand: (value: string) => void;
   sessionId?: string;
@@ -128,7 +178,58 @@ export function ChatView(props: {
 }): React.ReactElement {
   const [input, setInput] = useState('');
   const [highlight, setHighlight] = useState(0);
+  const [attachments, setAttachments] = useState<PickedAttachment[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  function addAttachments(incoming: PickedAttachment[]): void {
+    setAttachError(null);
+    setAttachments((previous) => {
+      const known = new Set(previous.map((attachment) => attachment.path));
+      const merged = [...previous];
+      for (const attachment of incoming) {
+        if (!attachment.path || known.has(attachment.path)) continue;
+        if (merged.length >= 8) {
+          setAttachError('At most 8 files per message.');
+          break;
+        }
+        known.add(attachment.path);
+        merged.push(attachment);
+      }
+      return merged;
+    });
+  }
+
+  async function pickAttachments(): Promise<void> {
+    try {
+      addAttachments(await window.nero.pickAttachments());
+    } catch (error) {
+      setAttachError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function dropAttachments(event: React.DragEvent<HTMLDivElement>): void {
+    event.preventDefault();
+    setDragging(false);
+    if (props.busy) return;
+    const picked: PickedAttachment[] = [];
+    for (const file of Array.from(event.dataTransfer.files)) {
+      try {
+        const filePath = window.nero.getPathForFile(file);
+        if (!filePath) continue;
+        picked.push({
+          path: filePath,
+          name: file.name,
+          size: file.size,
+          kind: attachmentKind(file.name),
+        });
+      } catch {
+        // Ignore files Electron cannot resolve to a local path.
+      }
+    }
+    addAttachments(picked);
+  }
 
   useEffect(() => {
     if (!props.busy) textareaRef.current?.focus();
@@ -159,13 +260,19 @@ export function ChatView(props: {
 
   function submit(): void {
     const value = input.trim();
-    if (!value || props.busy) return;
-    setInput('');
+    if (props.busy) return;
+    if (!value && attachments.length === 0) return;
     if (value.startsWith('/')) {
+      setInput('');
+      setAttachments([]);
       props.onCommand(value);
       return;
     }
-    props.onSend(value);
+    const pending = attachments;
+    setInput('');
+    setAttachments([]);
+    setAttachError(null);
+    props.onSend(value, pending);
   }
 
   function applyCommand(): void {
@@ -194,7 +301,7 @@ export function ChatView(props: {
               <button
                 key={suggestion.title}
                 className="suggestion"
-                onClick={() => props.onSend(suggestion.prompt)}
+                onClick={() => props.onSend(suggestion.prompt, [])}
                 disabled={props.busy}
               >
                 <span className="suggestion-title">{suggestion.title}</span>
@@ -211,7 +318,29 @@ export function ChatView(props: {
         </div>
       )}
 
-      <div className={`composer ${props.busy ? 'busy' : ''}`}>
+      <div
+        className={`composer ${props.busy ? 'busy' : ''} ${dragging ? 'dragging' : ''}`}
+        onDragOver={(event) => {
+          if (props.busy) return;
+          event.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={(event) => {
+          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+          setDragging(false);
+        }}
+        onDrop={dropAttachments}
+      >
+        {dragging ? <div className="drop-hint">Drop images, PDFs or text files</div> : null}
+        {attachments.length > 0 ? (
+          <AttachmentChips
+            attachments={attachments}
+            onRemove={(index) =>
+              setAttachments((previous) => previous.filter((_attachment, current) => current !== index))
+            }
+          />
+        ) : null}
+        {attachError ? <div className="composer-error">{attachError}</div> : null}
         {matches.length > 0 ? (
           <div className="command-palette">
             {matches.map((command, index) => (
@@ -238,7 +367,7 @@ export function ChatView(props: {
           ref={textareaRef}
           value={input}
           rows={1}
-          placeholder={props.busy ? 'Nero is working…' : 'Ask Nero to build, fix, explain or schedule something… (type / for commands)'}
+          placeholder={props.busy ? 'Nero is working…' : 'Ask Nero… drop files or use the paperclip to attach (type / for commands)'}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'ArrowDown' && matches.length > 0) {
@@ -280,6 +409,15 @@ export function ChatView(props: {
         <div className="composer-bar">
           <div className="composer-meta">
             <span className={`mode-pill ${props.mode}`}>{props.mode}</span>
+            <button
+              type="button"
+              className="attachment-button"
+              onClick={() => void pickAttachments()}
+              disabled={props.busy}
+              title="Attach images, PDFs or text files"
+            >
+              📎 Attach
+            </button>
             <span className="hint">
               {props.busy ? 'esc? use Stop to cancel' : 'enter send · shift+enter newline'}
             </span>
@@ -289,7 +427,7 @@ export function ChatView(props: {
               ■ Stop
             </button>
           ) : (
-            <button className="button primary" onClick={submit} disabled={!input.trim()}>
+            <button className="button primary" onClick={submit} disabled={!input.trim() && attachments.length === 0}>
               Send ↵
             </button>
           )}

@@ -18,6 +18,11 @@ interface RunCommandOptions {
   yes?: boolean;
   dryRun?: boolean;
   learn?: boolean;
+  attach?: string[];
+}
+
+function collectAttachments(value: string, previous: string[]): string[] {
+  return [...previous, value];
 }
 
 export function registerRun(program: Command): void {
@@ -28,6 +33,7 @@ export function registerRun(program: Command): void {
     .option('--model <provider/model>', 'provider/model override')
     .option('-s, --session <id>', 'resume a session')
     .option('--title <title>', 'title for a new session')
+    .option('-a, --attach <file>', 'attach an image, PDF or text file (repeatable)', collectAttachments, [])
     .option('--json', 'emit newline-delimited JSON events')
     .option('-y, --yes', 'approve all write/command requests (build mode)')
     .option('--dry-run', 'deny all writes and commands; report what would happen')
@@ -44,8 +50,8 @@ export function registerRun(program: Command): void {
           const piped = await readStdin();
           prompt = piped.trim();
         }
-        if (!prompt) {
-          throw new Error('No prompt provided. Usage: nero run "fix the failing tests"');
+        if (!prompt && (options.attach ?? []).length === 0) {
+          throw new Error('No prompt provided. Usage: nero run "fix the failing tests" [-a screenshot.png]');
         }
 
         const mode = resolveMode(options.mode) as Mode | undefined;
@@ -61,6 +67,7 @@ export function registerRun(program: Command): void {
           signal: controller.signal,
           approve: createApprovalHandler({ yes: options.yes, dryRun: options.dryRun }),
           learn: options.learn,
+          attachments: (options.attach ?? []).map((file) => ({ path: file })),
         })) {
           printEvent(event, { json: options.json });
           if (event.type === 'error') {

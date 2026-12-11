@@ -4,6 +4,7 @@ import {
   type AgentEvent,
   type ApprovalDecision,
   type ApprovalRequest,
+  type AttachmentInput,
   type Mode,
   type NeroEngine,
   type Session,
@@ -48,6 +49,8 @@ const COMMANDS: Array<{ name: string; description: string }> = [
   { name: '/sessions', description: 'list recent sessions' },
   { name: '/search', description: 'search sessions and messages' },
   { name: '/undo', description: 'restore files changed by the last run' },
+  { name: '/attach', description: 'attach a file to the next message' },
+  { name: '/detach', description: 'remove staged attachments' },
   { name: '/resume', description: 'resume a session by id' },
   { name: '/remember', description: 'save a durable fact' },
   { name: '/memory', description: 'search or list memories' },
@@ -79,7 +82,8 @@ function itemsFromMessages(engine: NeroEngine, sessionId: string): StaticItem[] 
   const items: StaticItem[] = [];
   for (const message of messages) {
     if (message.role === 'user') {
-      items.push({ id: message.id, type: 'user', text: message.content });
+      const notes = message.attachments?.map((attachment) => `\n📎 ${attachment.name}`).join('') ?? '';
+      items.push({ id: message.id, type: 'user', text: `${message.content}${notes}` });
     } else if (message.role === 'assistant' && message.content.trim()) {
       items.push({ id: message.id, type: 'assistant', text: message.content });
     } else if (message.role === 'tool') {
@@ -143,6 +147,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const [mode, setMode] = useState<Mode>(boot.current.mode);
   const [model, setModel] = useState(boot.current.model);
   const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<AttachmentInput[]>([]);
   const [cursor, setCursor] = useState(0);
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -321,9 +326,32 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             ...COMMANDS.map((entry) => `  ${entry.name.padEnd(12)} ${entry.description}`),
             '',
             'Keys: enter send · shift+enter newline · shift+tab or ctrl+t toggle mode · esc cancel · ctrl+c exit',
+            'Attach files with /attach <path> (repeatable); /detach clears the staged list.',
             'Plan mode requires approval for every write or shell command. Build mode has full autonomy.',
           ].join('\n'),
         });
+        return;
+      case '/attach': {
+        if (!rest) {
+          addItem({ type: 'notice', text: 'Usage: /attach <path> (repeat for multiple files, max 8)' });
+          return;
+        }
+        const name = rest.split(/[\\/]/).pop() || rest;
+        if (attachments.some((attachment) => attachment.path === rest)) {
+          addItem({ type: 'notice', text: `${name} is already staged.` });
+          return;
+        }
+        if (attachments.length >= 8) {
+          addItem({ type: 'error', text: 'At most 8 attachments per message.' });
+          return;
+        }
+        setAttachments((previous) => [...previous, { path: rest, name }]);
+        addItem({ type: 'notice', text: `Attached ${name}. It will be sent with your next message.` });
+        return;
+      }
+      case '/detach':
+        setAttachments([]);
+        addItem({ type: 'notice', text: 'Staged attachments removed.' });
         return;
       case '/mode':
       case '/build':
@@ -829,6 +857,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             `MCP: ${status.mcp.filter((server) => server.state === 'ready').length}/${status.mcp.length} server(s) ready`,
             `Browser: ${status.browser.enabled ? (status.browser.running ? `running · ${status.browser.sessions} page(s)` : 'ready (not launched)') : 'disabled'}`,
             `Vision: ${status.vision.enabled ? (status.vision.provider ? `${status.vision.provider}/${status.vision.model ?? 'default'}` : 'enabled · no provider') : 'disabled'}`,
+            `Search: ${status.search.enabled ? `${status.search.provider}${status.search.configured ? '' : ' · not configured'}` : 'disabled'}`,
             `Providers: ${status.providers.filter((provider) => provider.configured).map((provider) => provider.id).join(', ') || 'none configured'}`,
           ].join('\n'),
         });
@@ -856,7 +885,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     }
   }
 
-  async function runChat(prompt: string): Promise<void> {
+  async function runChat(prompt: string, files: AttachmentInput[] = []): Promise<void> {
     if (busyRef.current) return;
     setBusy(true);
     setActiveTool(null);
@@ -874,6 +903,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
         source: { channel: 'cli', userId: process.env.USER, userName: process.env.USER },
         signal: controller.signal,
         approve: requestApproval,
+        attachments: files,
       })) {
         if (!mountedRef.current) break;
         switch (event.type) {
@@ -1127,11 +1157,13 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   function submit(): void {
     if (busyRef.current) return;
     const value = input.trim();
-    if (!value) return;
+    if (!value && attachments.length === 0) return;
     setInput('');
     setCursor(0);
-    setHistory((previous) => [...previous, value]);
-    setHistoryIndex(-1);
+    if (value) {
+      setHistory((previous) => [...previous, value]);
+      setHistoryIndex(-1);
+    }
     setExitArmed(false);
 
     if (value.startsWith('/')) {
@@ -1139,8 +1171,11 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       return;
     }
 
-    addItem({ type: 'user', text: value });
-    void runChat(value);
+    const pending = attachments;
+    setAttachments([]);
+    const notes = pending.map((attachment) => `\n📎 ${attachment.name ?? attachment.path}`).join('');
+    addItem({ type: 'user', text: `${value}${notes}` });
+    void runChat(value, pending);
   }
 
   const suggestions =
@@ -1218,6 +1253,12 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
         </Box>
       ) : (
         <>
+          {attachments.length > 0 ? (
+            <Box paddingLeft={2} marginTop={1}>
+              <Text color={palette.accent}>📎 </Text>
+              <Text dimColor>{attachments.map((attachment) => attachment.name ?? attachment.path).join(' · ')}</Text>
+            </Box>
+          ) : null}
           <PromptInput value={input} cursor={cursor} />
           {suggestions.length > 0 ? (
             <Box flexDirection="column" paddingLeft={2} marginTop={0}>

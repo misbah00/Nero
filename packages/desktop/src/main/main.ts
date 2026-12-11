@@ -9,6 +9,7 @@ import {
   Notification,
   shell,
   type IpcMainInvokeEvent,
+  type OpenDialogOptions,
 } from 'electron';
 import {
   NeroEngine,
@@ -23,6 +24,7 @@ import {
   type ProviderSettings,
   type Schedule,
   type ScheduleNotifier,
+  type SearchSettings,
   type VisionSettings,
 } from '@nero/core';
 import { IPC } from '../shared/ipc';
@@ -190,7 +192,45 @@ function registerIpc(): void {
   ipcMain.handle(IPC.updateVisionSettings, (_event, patch: Partial<VisionSettings>) =>
     ensureEngine().updateVisionSettings(patch),
   );
+  ipcMain.handle(IPC.updateSearchSettings, (_event, patch: Partial<SearchSettings>) =>
+    ensureEngine().updateSearchSettings(patch),
+  );
   ipcMain.handle(IPC.checkBrowser, () => ensureEngine().checkBrowser());
+  ipcMain.handle(IPC.attachmentsPick, async () => {
+    const options: OpenDialogOptions = {
+      title: 'Attach files',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] },
+        { name: 'PDF', extensions: ['pdf'] },
+        {
+          name: 'Text and code',
+          extensions: [
+            'txt', 'md', 'markdown', 'json', 'jsonc', 'yaml', 'yml', 'toml', 'csv',
+            'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'go', 'rs', 'java', 'kt',
+            'c', 'h', 'cpp', 'hpp', 'cs', 'rb', 'php', 'swift', 'sh', 'bash', 'zsh',
+            'sql', 'html', 'css', 'scss', 'xml', 'env', 'ini', 'conf', 'log',
+          ],
+        },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    };
+    const result = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled) return [];
+    const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+    return result.filePaths.map((file) => {
+      const extension = path.extname(file).toLowerCase();
+      const stat = fs.statSync(file);
+      return {
+        path: file,
+        name: path.basename(file),
+        size: stat.size,
+        kind: imageExtensions.has(extension) ? 'image' : extension === '.pdf' ? 'pdf' : 'text',
+      };
+    });
+  });
   ipcMain.handle(
     IPC.listProviderModels,
     (_event, id: string, overrides?: { baseUrl?: string; apiKey?: string }) => {
@@ -318,6 +358,7 @@ function registerIpc(): void {
           source: { channel: 'desktop', userId: 'desktop', userName: process.env.USER },
           signal: controller.signal,
           approve,
+          attachments: request.attachments,
         })) {
           if (sender.isDestroyed()) {
             controller.abort();

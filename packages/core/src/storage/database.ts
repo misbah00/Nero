@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS messages (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   role TEXT NOT NULL,
   content TEXT NOT NULL,
+  attachments TEXT,
   tool_calls TEXT,
   tool_call_id TEXT,
   name TEXT,
@@ -165,6 +166,7 @@ export class NeroDatabase {
       }
     };
     addColumn('sessions', 'skill_ids', `TEXT NOT NULL DEFAULT '[]'`);
+    addColumn('messages', 'attachments', 'TEXT');
     addColumn('skills', 'enabled', 'INTEGER NOT NULL DEFAULT 1');
     addColumn('skills', 'origin', 'TEXT');
     addColumn('checkpoints', 'workspace', `TEXT NOT NULL DEFAULT ''`);

@@ -3,6 +3,7 @@ import type {
   ApprovalRequest,
   ApprovalRule,
   ApprovalScope,
+  AttachmentInput,
   BrowserSettings,
   BrowserStatus,
   CheckpointSummary,
@@ -21,6 +22,8 @@ import type {
   ProviderInfo,
   ProviderSettings,
   Schedule,
+  SearchSettings,
+  SearchStatus,
   Session,
   Skill,
   StoredMessage,
@@ -39,7 +42,9 @@ export const IPC = {
   updateProviderSettings: 'nero:config:provider',
   updateBrowserSettings: 'nero:config:browser',
   updateVisionSettings: 'nero:config:vision',
+  updateSearchSettings: 'nero:config:search',
   checkBrowser: 'nero:browser:check',
+  attachmentsPick: 'nero:attachments:pick',
   listProviderModels: 'nero:provider:models',
   mcpReload: 'nero:mcp:reload',
   mcpResources: 'nero:mcp:resources',
@@ -98,6 +103,14 @@ export interface ChatStartRequest {
   mode?: Mode;
   model?: string;
   title?: string;
+  attachments?: AttachmentInput[];
+}
+
+export interface PickedAttachment {
+  path: string;
+  name: string;
+  size: number;
+  kind: 'image' | 'text' | 'pdf';
 }
 
 export interface ChatEventEnvelope {
@@ -155,7 +168,10 @@ export interface NeroBridge {
   updateProviderSettings(id: string, settings: ProviderSettings): Promise<void>;
   updateBrowserSettings(patch: Partial<BrowserSettings>): Promise<BrowserStatus>;
   updateVisionSettings(patch: Partial<VisionSettings>): Promise<VisionStatus>;
+  updateSearchSettings(patch: Partial<SearchSettings>): Promise<SearchStatus>;
   checkBrowser(): Promise<BrowserStatus>;
+  pickAttachments(): Promise<PickedAttachment[]>;
+  getPathForFile(file: File): string;
   listProviderModels(id: string, overrides?: { baseUrl?: string; apiKey?: string }): Promise<string[]>;
   reloadMcp(): Promise<McpServerStatus[]>;
   mcpResources(server?: string): Promise<{ resources: McpResourceInfo[]; templates: McpResourceTemplateInfo[] }>;

@@ -17,6 +17,8 @@ export * from './skills/skills-service.js';
 export * from './mcp/index.js';
 export * from './browser/index.js';
 export * from './vision/index.js';
+export * from './search/index.js';
+export * from './attachments/index.js';
 export * from './tools/index.js';
 export * from './scheduler/runner.js';
 export * from './scheduler/natural-language.js';

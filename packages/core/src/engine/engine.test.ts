@@ -185,4 +185,46 @@ describe('NeroEngine', () => {
       await engine.dispose();
     }
   });
+
+  it('registers and removes web_search with the search setting', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-ws-');
+    const engine = await NeroEngine.create({
+      home,
+      workspace,
+      env: {},
+      loadEnvFiles: false,
+      loggerStderr: false,
+    });
+
+    try {
+      expect(engine.tools.has('web_search')).toBe(true);
+      expect(engine.getStatus().search).toMatchObject({
+        enabled: true,
+        provider: 'duckduckgo',
+        configured: true,
+        hasApiKey: false,
+      });
+
+      const disabled = engine.updateSearchSettings({ enabled: false });
+      expect(disabled.enabled).toBe(false);
+      expect(engine.tools.has('web_search')).toBe(false);
+      expect(engine.getRedactedConfig().search.enabled).toBe(false);
+
+      const brave = engine.updateSearchSettings({
+        enabled: true,
+        provider: 'brave',
+        apiKey: 'top-secret',
+      });
+      expect(brave).toMatchObject({ enabled: true, provider: 'brave', hasApiKey: true });
+      expect(engine.tools.has('web_search')).toBe(true);
+      expect(engine.getRedactedConfig().search.apiKey).toBe('redacted');
+
+      const cleared = engine.updateSearchSettings({ provider: 'duckduckgo', apiKey: '' });
+      expect(cleared.hasApiKey).toBe(false);
+      expect(cleared.configured).toBe(true);
+    } finally {
+      await engine.dispose();
+    }
+  });
 });

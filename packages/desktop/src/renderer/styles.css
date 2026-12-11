@@ -826,6 +826,119 @@ button:disabled {
   opacity: 0.7;
 }
 
+.composer.dragging textarea {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(245, 166, 35, 0.12), 0 12px 34px rgba(0, 0, 0, 0.25);
+}
+
+.drop-hint {
+  position: absolute;
+  inset: 8px 0 70px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--accent);
+  border-radius: 12px;
+  background: rgba(19, 22, 28, 0.9);
+  color: var(--accent);
+  font-size: 12px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.attachment-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.message.user .attachment-chips {
+  margin: 7px 0 0;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-raised);
+  font-size: 11px;
+}
+
+.attachment-kind {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(122, 162, 247, 0.14);
+  color: var(--blue);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.attachment-kind.image {
+  background: rgba(158, 206, 106, 0.14);
+  color: var(--green);
+}
+
+.attachment-kind.pdf {
+  background: rgba(255, 107, 107, 0.14);
+  color: var(--red);
+}
+
+.attachment-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-soft);
+}
+
+.attachment-size {
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.attachment-remove {
+  border: 0;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 1px;
+}
+
+.attachment-remove:hover {
+  color: var(--red);
+}
+
+.attachment-button {
+  border: 0;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0;
+}
+
+.attachment-button:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.composer-error {
+  color: var(--red);
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+
+.bubble-text {
+  white-space: pre-wrap;
+}
+
 .composer-bar {
   display: flex;
   align-items: center;

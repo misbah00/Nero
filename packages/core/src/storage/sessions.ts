@@ -19,6 +19,7 @@ interface MessageRow {
   session_id: string;
   role: string;
   content: string;
+  attachments: string | null;
   tool_calls: string | null;
   tool_call_id: string | null;
   name: string | null;
@@ -56,11 +57,21 @@ function rowToMessage(row: MessageRow): StoredMessage {
       toolCalls = undefined;
     }
   }
+  let attachments: StoredMessage['attachments'];
+  if (row.attachments) {
+    try {
+      const parsed = JSON.parse(row.attachments) as unknown;
+      if (Array.isArray(parsed)) attachments = parsed as StoredMessage['attachments'];
+    } catch {
+      attachments = undefined;
+    }
+  }
   return {
     id: row.id,
     sessionId: row.session_id,
     role: row.role as StoredMessage['role'],
     content: row.content,
+    attachments,
     toolCalls,
     toolCallId: row.tool_call_id ?? undefined,
     name: row.name ?? undefined,
@@ -216,12 +227,13 @@ export class SessionStore {
     };
     this.db.transaction(() => {
       this.db.run(
-        `INSERT INTO messages (id, session_id, role, content, tool_calls, tool_call_id, name, reasoning, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO messages (id, session_id, role, content, attachments, tool_calls, tool_call_id, name, reasoning, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         stored.id,
         sessionId,
         stored.role,
         stored.content,
+        stored.attachments ? JSON.stringify(stored.attachments) : null,
         stored.toolCalls ? JSON.stringify(stored.toolCalls) : null,
         stored.toolCallId ?? null,
         stored.name ?? null,

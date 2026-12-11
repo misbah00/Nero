@@ -6,6 +6,7 @@ import type { UserModelService } from '../memory/user-model-service.js';
 import type { SkillsService } from '../skills/skills-service.js';
 import type { BrowserService } from '../browser/browser-service.js';
 import type { VisionService } from '../vision/vision-service.js';
+import type { SearchService } from '../search/search-service.js';
 import { ApprovalDeniedError } from '../util/errors.js';
 
 export interface ScheduleToolApi {
@@ -38,6 +39,7 @@ export interface ToolContext {
   schedules: ScheduleToolApi;
   browser?: BrowserService;
   vision?: VisionService;
+  search?: SearchService;
   /** Directory where browser screenshots are saved and may be viewed. */
   screenshotDir?: string;
   logger: Logger;
