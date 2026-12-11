@@ -11,6 +11,7 @@ export function SkillsView(props: {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Skill | null>(null);
   const [loading, setLoading] = useState(true);
+  const [category, setCategory] = useState<'all' | 'imported' | 'manual' | 'auto'>('all');
   const [error, setError] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({ name: '', description: '', tags: '', content: '' });
@@ -218,6 +219,12 @@ export function SkillsView(props: {
 
       <section className="card">
         <div className="form-row">
+          <select value={category} onChange={(event) => setCategory(event.target.value as any)}>
+            <option value="all">All categories</option>
+            <option value="imported">Imported</option>
+            <option value="manual">Manual</option>
+            <option value="auto">Auto</option>
+          </select>
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search skills…" />
           <button className="button" onClick={() => void load()} disabled={loading}>
             {loading ? 'Loading…' : 'Refresh'}
@@ -232,13 +239,13 @@ export function SkillsView(props: {
       <div className={`split ${selected ? 'with-detail' : ''}`}>
         <section className="card">
           <div className="card-title">
-            Installed <span className="count">{skills.length}</span>
+            Installed <span className="count">{skills.filter(s => category === 'all' || s.source === category).length}</span>
           </div>
-          {skills.length === 0 && !loading ? (
+          {skills.filter(s => category === 'all' || s.source === category).length === 0 && !loading ? (
             <div className="empty-note">No skills yet. Nero creates them automatically after reusable multi-step tasks, or import one above.</div>
           ) : (
             <ul className="list selectable">
-              {skills.map((skill) => {
+              {skills.filter(s => category === 'all' || s.source === category).map((skill) => {
                 const pinned = props.currentSkillIds.includes(skill.id);
                 return (
                   <li
