@@ -1,4 +1,4 @@
-import type { AgentEvent, ApprovalHandler, Mode, NeroEngine, SourceInfo } from '@nero/core';
+import type { AgentEvent, ApprovalHandler, AttachmentInput, Mode, NeroEngine, SourceInfo } from '@nero/core';
 import { tailLines, truncate } from '@nero/core';
 
 export interface CollectChatOptions {
@@ -10,6 +10,7 @@ export interface CollectChatOptions {
   source: SourceInfo;
   signal?: AbortSignal;
   approve: ApprovalHandler;
+  attachments?: AttachmentInput[];
   onEvent?: (event: AgentEvent) => void;
 }
 
@@ -40,6 +41,7 @@ export async function collectChat(options: CollectChatOptions): Promise<Collecte
       source: options.source,
       signal: options.signal,
       approve: options.approve,
+      attachments: options.attachments,
     })) {
       options.onEvent?.(event);
       switch (event.type) {

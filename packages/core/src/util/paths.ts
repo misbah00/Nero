@@ -10,6 +10,8 @@ export interface NeroPaths {
   logsDir: string;
   checkpointsDir: string;
   screenshotsDir: string;
+  /** Files downloaded from messaging channels and attached to messages. */
+  attachmentsDir: string;
   userModelFile: string;
   /** OAuth tokens and client registrations for remote MCP servers. */
   mcpAuthFile: string;
@@ -36,6 +38,7 @@ export function resolveNeroPaths(options: { home?: string; workspace?: string } 
     logsDir: path.join(home, 'logs'),
     checkpointsDir: path.join(home, 'checkpoints'),
     screenshotsDir: path.join(home, 'screenshots'),
+    attachmentsDir: path.join(home, 'attachments'),
     userModelFile: path.join(home, 'USER.md'),
     mcpAuthFile: path.join(home, 'mcp-auth.json'),
     workspace,
@@ -43,7 +46,14 @@ export function resolveNeroPaths(options: { home?: string; workspace?: string } 
 }
 
 export function ensureNeroDirs(paths: NeroPaths): void {
-  for (const dir of [paths.home, paths.skillsDir, paths.logsDir, paths.checkpointsDir, paths.screenshotsDir]) {
+  for (const dir of [
+    paths.home,
+    paths.skillsDir,
+    paths.logsDir,
+    paths.checkpointsDir,
+    paths.screenshotsDir,
+    paths.attachmentsDir,
+  ]) {
     fs.mkdirSync(dir, { recursive: true });
   }
   fs.mkdirSync(path.join(paths.workspace, '.nero'), { recursive: true });

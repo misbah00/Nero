@@ -5,11 +5,19 @@ import {
   Partials,
   type Message,
 } from 'discord.js';
-import type { NeroEngine, SourceInfo } from '@nero/core';
-import { createLogger, deliveryChunks, truncate, type Logger } from '@nero/core';
+import type { AttachmentInput, NeroEngine, SourceInfo } from '@nero/core';
+import {
+  MAX_ATTACHMENT_FILE_BYTES,
+  MAX_ATTACHMENT_FILES,
+  createLogger,
+  deliveryChunks,
+  truncate,
+  type Logger,
+} from '@nero/core';
 import type { ChannelSession, SessionRegistry } from '../session-registry.js';
 import { ApprovalBroker } from '../approval-broker.js';
 import { collectChat, formatReply, livePreview } from '../chat-runner.js';
+import { downloadAttachment } from '../incoming-attachments.js';
 
 export interface DiscordAdapterOptions {
   engine: NeroEngine;
@@ -88,7 +96,7 @@ export class DiscordAdapter {
 
   private async handleMessage(message: Message): Promise<void> {
     if (message.author.bot) return;
-    if (!message.content.trim()) return;
+    if (!message.content.trim() && message.attachments.size === 0) return;
     if (!this.allowed(message)) {
       await message.reply('This server is not authorised to use Nero.').catch(() => undefined);
       return;
@@ -105,8 +113,8 @@ export class DiscordAdapter {
       text = text.replace(new RegExp(`<@!?${this.userId}>`, 'g'), '');
     }
     text = text.replace(/^!nero\b\s*/i, '').trim();
-    if (!text) {
-      await message.reply('Send a task, or use `!nero help` for commands.').catch(() => undefined);
+    if (!text && message.attachments.size === 0) {
+      await message.reply('Send a task, attach a file, or use `!nero help` for commands.').catch(() => undefined);
       return;
     }
 
@@ -215,10 +223,33 @@ export class DiscordAdapter {
       userName: message.author.username,
     };
 
+    const files = [...message.attachments.values()];
+    if (files.length > MAX_ATTACHMENT_FILES) {
+      this.active.delete(key);
+      await message.reply(`Attach at most ${MAX_ATTACHMENT_FILES} files per message.`).catch(() => undefined);
+      return;
+    }
+
     let statusMessage: Message | undefined;
     let toolNames: string[] = [];
     let preview = '';
     try {
+      const attachments: AttachmentInput[] = [];
+      for (const file of files) {
+        if (file.size > MAX_ATTACHMENT_FILE_BYTES) {
+          throw new Error(
+            `${file.name} is ${(file.size / (1024 * 1024)).toFixed(1)} MB; the limit is ${(MAX_ATTACHMENT_FILE_BYTES / (1024 * 1024)).toFixed(1)} MB.`,
+          );
+        }
+        attachments.push(
+          await downloadAttachment({
+            dir: this.options.engine.paths.attachmentsDir,
+            url: file.url,
+            name: file.name,
+          }),
+        );
+      }
+
       if ('sendTyping' in message.channel) await message.channel.sendTyping().catch(() => undefined);
       statusMessage = await message.reply('⏳ working…');
       let lastEdit = 0;
@@ -233,6 +264,7 @@ export class DiscordAdapter {
         source,
         signal: controller.signal,
         approve: this.broker.handler(key),
+        attachments,
         onEvent: (event) => {
           if (event.type === 'tool-start') toolNames.push(event.name);
           else if (event.type === 'text-delta') preview += event.text;
@@ -282,6 +314,7 @@ export class DiscordAdapter {
       '`stop` — cancel the current run',
       '',
       'In plan mode Nero is read-only and asks for approval before writes or commands. Reply `yes`/`no` to approve.',
+      'Attach images, PDFs or text/code files to a message (with optional text) to analyze them.',
     ].join('\n');
   }
 

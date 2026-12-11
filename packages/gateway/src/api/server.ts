@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
-import type { Mode, NeroEngine, SourceInfo } from '@nero/core';
+import type { AttachmentInput, Mode, NeroEngine, SourceInfo } from '@nero/core';
 import type { Logger } from '@nero/core';
 
 export interface ApiServerOptions {
@@ -59,6 +59,28 @@ function stringField(body: Record<string, unknown>, key: string): string | undef
 function modeField(body: Record<string, unknown>): Mode | undefined {
   const value = body.mode;
   return value === 'build' || value === 'plan' ? value : undefined;
+}
+
+/** Local file paths (or {path,name} objects) attached to a chat turn. */
+function attachmentsField(body: Record<string, unknown>): AttachmentInput[] {
+  const value = body.attachments;
+  if (!Array.isArray(value)) return [];
+  const parsed: AttachmentInput[] = [];
+  for (const entry of value) {
+    if (typeof entry === 'string' && entry.trim()) {
+      parsed.push({ path: entry.trim() });
+    } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      const record = entry as Record<string, unknown>;
+      const filePath = typeof record.path === 'string' ? record.path.trim() : '';
+      if (!filePath) continue;
+      parsed.push({
+        path: filePath,
+        name: typeof record.name === 'string' && record.name.trim() ? record.name.trim() : undefined,
+      });
+    }
+    if (parsed.length >= 8) break;
+  }
+  return parsed;
 }
 
 export class ApiServer {
@@ -399,8 +421,9 @@ export class ApiServer {
 
   private async handleChat(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = asRecord(await readBody(req));
-    const message = stringField(body, 'message') ?? stringField(body, 'prompt');
-    if (!message) {
+    const message = stringField(body, 'message') ?? stringField(body, 'prompt') ?? '';
+    const attachments = attachmentsField(body);
+    if (!message && attachments.length === 0) {
       error(res, 400, 'Missing message.');
       return;
     }
@@ -424,6 +447,7 @@ export class ApiServer {
       source,
       signal: controller.signal,
       approve: async () => false,
+      attachments,
     });
 
     if (!stream) {

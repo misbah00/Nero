@@ -1,10 +1,16 @@
-import { Bot } from 'grammy';
-import type { NeroEngine, SourceInfo } from '@nero/core';
-import { createLogger, deliveryChunks, truncate } from '@nero/core';
+import { Bot, type Context } from 'grammy';
+import type { AttachmentInput, NeroEngine, SourceInfo } from '@nero/core';
+import {
+  MAX_ATTACHMENT_FILES,
+  createLogger,
+  deliveryChunks,
+  truncate,
+} from '@nero/core';
 import type { ChannelSession } from '../session-registry.js';
 import type { SessionRegistry } from '../session-registry.js';
 import { ApprovalBroker } from '../approval-broker.js';
 import { collectChat, formatReply, livePreview } from '../chat-runner.js';
+import { downloadAttachment } from '../incoming-attachments.js';
 
 export interface TelegramAdapterOptions {
   engine: NeroEngine;
@@ -74,7 +80,8 @@ export class TelegramAdapter {
           '/status — current model, mode, memory and schedule counts\n' +
           '/schedules — list scheduled tasks\n' +
           '/stop — cancel the running task\n\n' +
-          'In plan mode Nero reads and analyses only; writes and commands ask for approval. Reply yes/no to approve.',
+          'In plan mode Nero reads and analyses only; writes and commands ask for approval. Reply yes/no to approve.\n\n' +
+          'Send an image, PDF or text/code file (with an optional caption) to analyze it.',
       );
     });
 
@@ -174,88 +181,168 @@ export class TelegramAdapter {
         await ctx.reply(text.toLowerCase().startsWith('y') ? 'Approved — continuing.' : 'Denied.');
         return;
       }
-      if (this.active.has(key)) {
-        await ctx.reply('Still working. Use /stop to cancel before sending another task.');
+      await this.startTask(ctx, key, text, []);
+    });
+
+    this.bot.on('message:photo', async (ctx) => {
+      const key = ctx.chat.id.toString();
+      if (!this.allowed(key)) {
+        await ctx.reply('This chat is not authorised to use Nero.');
         return;
       }
+      const photo = ctx.message.photo.at(-1);
+      if (!photo) return;
+      await this.startAttachmentTask(
+        ctx,
+        key,
+        ctx.message.caption ?? '',
+        photo.file_id,
+        `photo-${photo.file_unique_id}.jpg`,
+      );
+    });
 
-      const entry = this.ensureEntry(key, ctx.from?.first_name);
-      const controller = new AbortController();
-      this.active.set(key, controller);
-      const source: SourceInfo = {
-        channel: 'telegram',
-        target: key,
-        userId: ctx.from?.id.toString(),
-        userName: ctx.from?.username ?? ctx.from?.first_name,
-      };
-
-      let statusMessageId: number | undefined;
-      let toolNames: string[] = [];
-      try {
-        await ctx.replyWithChatAction('typing').catch(() => undefined);
-        const status = await ctx.reply('⏳ working…');
-        statusMessageId = status.message_id;
-        let lastEdit = 0;
-        const startedAt = Date.now();
-        let preview = '';
-
-        const reply = await collectChat({
-          engine: this.options.engine,
-          sessionId: entry.sessionId,
-          prompt: text,
-          mode: entry.mode,
-          model: entry.model,
-          source,
-          signal: controller.signal,
-          approve: this.broker.handler(key),
-          onEvent: (event) => {
-            if (event.type === 'tool-start') {
-              toolNames.push(event.name);
-            } else if (event.type === 'text-delta') {
-              preview += event.text;
-            }
-            const now = Date.now();
-            if (statusMessageId && now - lastEdit > 2400) {
-              lastEdit = now;
-              const snapshot = livePreview(preview, toolNames);
-              if (snapshot !== 'working…') {
-                void ctx.api
-                  .editMessageText(key, statusMessageId, snapshot)
-                  .catch(() => undefined);
-              }
-            }
-          },
-        });
-
-        const finalText = formatReply(reply, { includeTools: true });
-        if (statusMessageId) {
-          await ctx.api.editMessageText(key, statusMessageId, truncate(finalText, 3900)).catch(async () => {
-            await this.sendTo(key, finalText);
-            await ctx.api.deleteMessage(key, statusMessageId as number).catch(() => undefined);
-          });
-        } else {
-          await this.sendTo(key, finalText);
-        }
-        this.logger.info('Telegram task finished', {
-          chat: key,
-          durationMs: Date.now() - startedAt,
-          tokens: reply.usage?.totalTokens,
-        });
-      } catch (error) {
-        this.logger.error('Telegram task failed', {
-          chat: key,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        await this.sendTo(key, `⚠️ ${error instanceof Error ? error.message : String(error)}`);
-      } finally {
-        this.active.delete(key);
-        this.broker.cancel(key, false);
+    this.bot.on('message:document', async (ctx) => {
+      const key = ctx.chat.id.toString();
+      if (!this.allowed(key)) {
+        await ctx.reply('This chat is not authorised to use Nero.');
+        return;
       }
+      const document = ctx.message.document;
+      await this.startAttachmentTask(
+        ctx,
+        key,
+        ctx.message.caption ?? '',
+        document.file_id,
+        document.file_name ?? `document-${document.file_unique_id}`,
+      );
     });
 
     this.bot.catch((error) => {
       this.logger.error('Telegram update failed', { error: error.message });
     });
+  }
+
+  private async startAttachmentTask(
+    ctx: Context,
+    key: string,
+    caption: string,
+    fileId: string,
+    name: string,
+  ): Promise<void> {
+    if (this.active.has(key)) {
+      await ctx.reply('Still working. Use /stop to cancel before sending another task.');
+      return;
+    }
+    try {
+      await ctx.replyWithChatAction('typing').catch(() => undefined);
+      const attachment = await this.fetchTelegramAttachment(fileId, name);
+      await this.startTask(ctx, key, caption, [attachment]);
+    } catch (error) {
+      await ctx.reply(`⚠️ Could not attach that file: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private async fetchTelegramAttachment(fileId: string, name: string): Promise<AttachmentInput> {
+    const token = this.options.engine.config.gateway.telegram.token;
+    const file = await this.bot.api.getFile(fileId);
+    if (!file.file_path) throw new Error('Telegram did not return a file path.');
+    return downloadAttachment({
+      dir: this.options.engine.paths.attachmentsDir,
+      url: `https://api.telegram.org/file/bot${token}/${file.file_path}`,
+      name,
+      fallbackName: name,
+    });
+  }
+
+  private async startTask(
+    ctx: Context,
+    key: string,
+    text: string,
+    attachments: AttachmentInput[],
+  ): Promise<void> {
+    if (!text.trim() && attachments.length === 0) return;
+    if (this.active.has(key)) {
+      await ctx.reply('Still working. Use /stop to cancel before sending another task.');
+      return;
+    }
+    if (attachments.length > MAX_ATTACHMENT_FILES) {
+      await ctx.reply(`Attach at most ${MAX_ATTACHMENT_FILES} files per message.`);
+      return;
+    }
+
+    const entry = this.ensureEntry(key, ctx.from?.first_name);
+    const controller = new AbortController();
+    this.active.set(key, controller);
+    const source: SourceInfo = {
+      channel: 'telegram',
+      target: key,
+      userId: ctx.from?.id.toString(),
+      userName: ctx.from?.username ?? ctx.from?.first_name,
+    };
+
+    let statusMessageId: number | undefined;
+    let toolNames: string[] = [];
+    try {
+      await ctx.replyWithChatAction('typing').catch(() => undefined);
+      const status = await ctx.reply('⏳ working…');
+      statusMessageId = status.message_id;
+      let lastEdit = 0;
+      const startedAt = Date.now();
+      let preview = '';
+
+      const reply = await collectChat({
+        engine: this.options.engine,
+        sessionId: entry.sessionId,
+        prompt: text,
+        mode: entry.mode,
+        model: entry.model,
+        source,
+        signal: controller.signal,
+        approve: this.broker.handler(key),
+        attachments,
+        onEvent: (event) => {
+          if (event.type === 'tool-start') {
+            toolNames.push(event.name);
+          } else if (event.type === 'text-delta') {
+            preview += event.text;
+          }
+          const now = Date.now();
+          if (statusMessageId && now - lastEdit > 2400) {
+            lastEdit = now;
+            const snapshot = livePreview(preview, toolNames);
+            if (snapshot !== 'working…') {
+              void ctx.api
+                .editMessageText(key, statusMessageId, snapshot)
+                .catch(() => undefined);
+            }
+          }
+        },
+      });
+
+      const finalText = formatReply(reply, { includeTools: true });
+      if (statusMessageId) {
+        await ctx.api.editMessageText(key, statusMessageId, truncate(finalText, 3900)).catch(async () => {
+          await this.sendTo(key, finalText);
+          await ctx.api.deleteMessage(key, statusMessageId as number).catch(() => undefined);
+        });
+      } else {
+        await this.sendTo(key, finalText);
+      }
+      this.logger.info('Telegram task finished', {
+        chat: key,
+        durationMs: Date.now() - startedAt,
+        tokens: reply.usage?.totalTokens,
+      });
+    } catch (error) {
+      this.logger.error('Telegram task failed', {
+        chat: key,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      await this.sendTo(key, `⚠️ ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      this.active.delete(key);
+      this.broker.cancel(key, false);
+    }
   }
 
   private ensureEntry(key: string, firstName?: string): ChannelSession {

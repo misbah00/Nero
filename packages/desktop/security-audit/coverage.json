@@ -1,0 +1,111 @@
+{
+  "timestamp": "2026-12-11T11:28:00Z",
+  "scope": {
+    "package": "@nero/desktop",
+    "version": "0.1.0",
+    "runtime": "Electron 45.6.2",
+    "environment": "Arch Linux x86_64, Node v26.14.0",
+    "coverage_percentage": 100
+  },
+  "surfaces": [
+    {
+      "name": "Electron Main Process Configuration",
+      "file": "src/main/main.ts",
+      "lines": [72, 147],
+      "focus": [
+        "webPreferences (sandbox, contextIsolation, nodeIntegration)",
+        "setWindowOpenHandler (URL validation)",
+        "will-navigate (navigation interception)",
+        "single-instance lock"
+      ],
+      "status": "audited"
+    },
+    {
+      "name": "Preload Script and Context Bridge",
+      "file": "src/main/preload.ts",
+      "lines": [1, 123],
+      "focus": [
+        "contextBridge.exposeInMainWorld",
+        "ipcRenderer event handlers",
+        "listener cleanup / memory leaks"
+      ],
+      "status": "audited"
+    },
+    {
+      "name": "IPC Handlers - Application Control",
+      "file": "src/main/main.ts",
+      "lines": [438, 445],
+      "focus": [
+        "openExternal (scheme whitelist, shell injection)",
+        "revealPath (arbitrary path reveal / traversal)"
+      ],
+      "status": "audited"
+    },
+    {
+      "name": "IPC Handlers - Skills Management",
+      "file": "src/main/main.ts",
+      "lines": [401, 417],
+      "focus": [
+        "skillsImport (remote URL fetch, local path traversal, command injection)",
+        "skillsCreate (input validation)",
+        "skillsDelete (directory traversal)"
+      ],
+      "status": "audited"
+    },
+    {
+      "name": "IPC Handlers - Chat & Approvals",
+      "file": "src/main/main.ts",
+      "lines": [284, 373],
+      "focus": [
+        "chatStart (mode override, requestId validation)",
+        "chatCancel (abort controller cleanup)",
+        "approvalResolve (scope validation, replay attacks)"
+      ],
+      "status": "audited"
+    },
+    {
+      "name": "IPC Handlers - MCP Integration & OAuth",
+      "file": "src/main/main.ts",
+      "lines": [200, 234],
+      "focus": [
+        "mcpLogin (OAuth callback, authorizationUrl validation)",
+        "mcpLogout (credential cleanup)",
+        "mcpReadResource (URI scheme validation)"
+      ],
+      "status": "audited"
+    },
+    {
+      "name": "Content Security Policy (CSP)",
+      "file": "vite.config.ts",
+      "lines": [10, 30],
+      "focus": [
+        "Production CSP vs Development CSP",
+        "unsafe-inline, unsafe-eval usage",
+        "connect-src origins"
+      ],
+      "status": "audited"
+    },
+    {
+      "name": "Renderer DOM Sanitization",
+      "file": "src/renderer/components/Markdown.tsx",
+      "lines": [1, 40],
+      "focus": [
+        "marked + DOMPurify configuration",
+        "FORBID_TAGS, ADD_ATTR restrictions",
+        "Link click handler (external URL opening)"
+      ],
+      "status": "audited"
+    },
+    {
+      "name": "Software Supply Chain & Dependencies",
+      "file": "package.json",
+      "lines": [16, 36],
+      "focus": [
+        "Direct dependencies (dompurify, marked, playwright-core, electron)",
+        "Outdated or vulnerable packages",
+        "License compliance"
+      ],
+      "status": "audited"
+    }
+  ]
+}
