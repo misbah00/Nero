@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type {
+  ApprovalRule,
   EngineStatus,
   GeneralSettingsPatch,
   Mode,
@@ -30,6 +31,7 @@ function draftFor(provider: ProviderInfo, config: NeroConfig | null): ProviderDr
 export function SettingsView(props: {
   status: EngineStatus;
   config: NeroConfig | null;
+  sessionId?: string;
   onModel: (model: string) => void;
   onReveal: (target: string) => void;
   onUpdateGeneral: (patch: GeneralSettingsPatch) => Promise<void>;
@@ -50,6 +52,20 @@ export function SettingsView(props: {
   const [drafts, setDrafts] = useState<Record<string, ProviderDraft>>({});
   const [notice, setNotice] = useState<string>('');
   const [busyId, setBusyId] = useState<string>('');
+  const [approvalRules, setApprovalRules] = useState<ApprovalRule[]>([]);
+
+  const loadApprovalRules = async (): Promise<void> => {
+    try {
+      setApprovalRules(await window.nero.approvals.list(props.sessionId, props.status.workspace));
+    } catch {
+      setApprovalRules([]);
+    }
+  };
+
+  useEffect(() => {
+    void loadApprovalRules();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.sessionId, props.status.workspace]);
 
   const [newProvider, setNewProvider] = useState<{ id: string; apiKey: string; baseUrl: string; model: string }>({
     id: '',
@@ -248,6 +264,61 @@ export function SettingsView(props: {
             {busyId === '__general__' ? 'Saving…' : 'Save engine settings'}
           </button>
         </div>
+      </section>
+
+      <section className="card">
+        <div className="card-title">
+          Remembered approvals <span className="count">{approvalRules.length}</span>
+        </div>
+        <p className="card-note">
+          “Allow for session” and “Always allow here” decisions are remembered per exact file or command. Clear them anytime;
+          high-risk commands still ask unless explicitly remembered.
+        </p>
+        {approvalRules.length === 0 ? (
+          <div className="empty-note">No remembered approvals. The approval dialog can remember an action for this session or workspace.</div>
+        ) : (
+          <ul className="list">
+            {approvalRules.map((rule) => (
+              <li key={rule.id} className="list-item">
+                <span className={`tag scope-${rule.scope}`}>{rule.scope}</span>
+                <div className="list-main">
+                  <div>{rule.summary}</div>
+                  <div className="list-meta">
+                    {rule.action} · <code>{rule.key}</code> · {new Date(rule.createdAt).toLocaleString()}
+                  </div>
+                </div>
+                <button
+                  className="icon-button danger"
+                  title="Forget this approval"
+                  onClick={async () => {
+                    await window.nero.approvals.clear({ id: rule.id });
+                    await loadApprovalRules();
+                    setNotice('Approval rule removed.');
+                  }}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {approvalRules.length > 0 ? (
+          <div className="form-row end">
+            <button
+              className="button small ghost"
+              onClick={async () => {
+                if (props.sessionId) {
+                  await window.nero.approvals.clear({ scope: 'session', subject: props.sessionId });
+                }
+                await window.nero.approvals.clear({ scope: 'project', subject: props.status.workspace });
+                await loadApprovalRules();
+                setNotice('Approval rules cleared.');
+              }}
+            >
+              Clear remembered rules
+            </button>
+          </div>
+        ) : null}
       </section>
 
       <section className="card">

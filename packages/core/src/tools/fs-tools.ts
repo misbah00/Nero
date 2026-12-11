@@ -215,15 +215,21 @@ export const writeFileTool: Tool = {
     if (typeof rawContent !== 'string') throw new ToolError('Argument "content" must be a string.');
     if (rawContent.length > 2_000_000) throw new ToolError('Refusing to write more than 2 MB in one call.');
 
+    const resolved = resolveWorkspacePath(context.workspace, rawPath);
+    guardSensitiveWrite(resolved.relative);
+    const previous = await fs.promises.readFile(resolved.absolute, 'utf8').catch(() => undefined);
+    const diff = simpleUnifiedDiff(previous ?? '', rawContent, resolved.relative);
+
     await requireApproval(context, {
       action: 'write',
+      key: `write:${resolved.relative}`,
       summary: `Write ${rawPath}`,
       detail: `${rawContent.split('\n').length} lines, ${rawContent.length} bytes`,
+      diff: diff.slice(0, 12_000),
       risk: 'medium',
     });
 
-    const resolved = resolveWorkspacePath(context.workspace, rawPath);
-    guardSensitiveWrite(resolved.relative);
+    await context.checkpoint?.(resolved.absolute);
     await fs.promises.mkdir(path.dirname(resolved.absolute), { recursive: true });
     await fs.promises.writeFile(resolved.absolute, rawContent, 'utf8');
     return `Wrote ${resolved.relative} (${rawContent.length} bytes, ${rawContent.split('\n').length} lines).`;
@@ -297,15 +303,18 @@ export const editFileTool: Tool = {
           })();
     }
 
+    const diff = simpleUnifiedDiff(original, updated, resolved.relative);
     await requireApproval(context, {
       action: 'write',
+      key: `write:${resolved.relative}`,
       summary: `Edit ${resolved.relative}`,
-      detail: simpleUnifiedDiff(original, updated, resolved.relative).slice(0, 2000),
+      detail: diff.slice(0, 2000),
+      diff: diff.slice(0, 12_000),
       risk: 'medium',
     });
 
+    await context.checkpoint?.(resolved.absolute);
     await fs.promises.writeFile(resolved.absolute, updated, 'utf8');
-    const diff = simpleUnifiedDiff(original, updated, resolved.relative);
     return truncate(`Updated ${resolved.relative} (${count} replacement${count === 1 ? '' : 's'}).\n\n${diff}`, 20_000);
   },
 };

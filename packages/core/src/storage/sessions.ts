@@ -149,6 +149,35 @@ export class SessionStore {
     return rows.map(rowToSession);
   }
 
+  /** Search session titles and message bodies, showing the matched message as the preview. */
+  search(query: string, options: { limit?: number; workspace?: string } = {}): Session[] {
+    const needle = query.trim();
+    if (!needle) return [];
+    const limit = Math.min(Math.max(options.limit ?? 20, 1), 100);
+    const whereWorkspace = options.workspace ? 'AND s.workspace = ?' : '';
+    const params: Array<string | number> = [needle, needle, needle];
+    if (options.workspace) params.push(options.workspace);
+    params.push(limit);
+
+    const rows = this.db.all<SessionRow>(
+      `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count,
+        COALESCE(
+          (SELECT substr(m.content, 1, 160) FROM messages m
+            WHERE m.session_id = s.id AND instr(lower(m.content), lower(?)) > 0
+            ORDER BY m.rowid DESC LIMIT 1),
+          (SELECT substr(m.content, 1, 140) FROM messages m
+            WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.rowid DESC LIMIT 1)
+        ) AS preview
+       FROM sessions s
+       WHERE (instr(lower(s.title), lower(?)) > 0
+         OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND instr(lower(m.content), lower(?)) > 0))
+         ${whereWorkspace}
+       ORDER BY s.updated_at DESC LIMIT ?`,
+      ...params,
+    );
+    return rows.map(rowToSession);
+  }
+
   update(id: string, patch: { title?: string; mode?: Mode; workspace?: string; skillIds?: string[] }): void {
     const now = new Date().toISOString();
     if (patch.title !== undefined) {

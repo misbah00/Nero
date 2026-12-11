@@ -164,15 +164,50 @@ export interface SourceInfo {
 
 export type ApprovalAction = 'write' | 'command' | 'schedule' | 'skill' | 'network';
 
+export type ApprovalScope = 'once' | 'session' | 'project';
+
+export interface ApprovalDecision {
+  approved: boolean;
+  /** Remember an approval for the rest of the session or for this workspace. */
+  scope?: ApprovalScope;
+}
+
 export interface ApprovalRequest {
   id: string;
   action: ApprovalAction;
   summary: string;
   detail?: string;
+  /** Unified diff for write approvals, rendered by rich clients. */
+  diff?: string;
+  /** Stable key used for remembered approvals, e.g. `write:src/index.ts`. */
+  key?: string;
   risk: 'low' | 'medium' | 'high';
 }
 
-export type ApprovalHandler = (request: ApprovalRequest) => Promise<boolean>;
+export type ApprovalHandler = (request: ApprovalRequest) => Promise<boolean | ApprovalDecision>;
+
+export interface ApprovalRule {
+  id: string;
+  scope: 'session' | 'project';
+  subject: string;
+  key: string;
+  action: ApprovalAction;
+  summary: string;
+  createdAt: string;
+}
+
+export interface CheckpointSummary {
+  runId: string;
+  sessionId: string;
+  createdAt: string;
+  files: string[];
+}
+
+export interface UndoResult {
+  runId: string;
+  files: string[];
+  failed: Array<{ path: string; error: string }>;
+}
 
 export interface Session {
   id: string;

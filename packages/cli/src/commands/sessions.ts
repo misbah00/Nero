@@ -26,6 +26,44 @@ export function registerSessions(program: Command): void {
     });
 
   sessions
+    .command('search <query>')
+    .description('Search session titles and message contents')
+    .option('-n, --limit <count>', 'maximum sessions to show', '12')
+    .action(async (query: string, options: { limit: string }) => {
+      await withEngine(program, async (engine) => {
+        const list = engine.searchSessions(query, { limit: Number.parseInt(options.limit, 10) || 12 });
+        if (list.length === 0) {
+          console.log(pc.dim(`No sessions matched “${query}”.`));
+          return;
+        }
+        for (const session of list) {
+          printSession(session);
+          if (session.preview) console.log(pc.dim(`  ${session.preview}`));
+        }
+      });
+    });
+
+  sessions
+    .command('undo [id]')
+    .description('Restore files changed by the last agent run (latest session by default)')
+    .action(async (id: string | undefined) => {
+      await withEngine(program, async (engine) => {
+        const session = id
+          ? engine.getSession(id) ?? engine.listSessions({ limit: 500 }).find((entry) => entry.id.startsWith(id))
+          : engine.listSessions({ limit: 1 })[0];
+        if (!session) throw new Error(id ? `Session not found: ${id}` : 'No sessions yet.');
+        const result = await engine.undoLastRun(session.id);
+        if (!result) {
+          console.log(pc.dim('Nothing to undo in this session.'));
+          return;
+        }
+        for (const file of result.files) console.log(`${pc.green('restored')} ${file}`);
+        for (const failure of result.failed) console.log(`${pc.red('failed')} ${failure.path}: ${failure.error}`);
+        if (result.files.length === 0 && result.failed.length === 0) console.log(pc.dim('No files were restored.'));
+      });
+    });
+
+  sessions
     .command('show <id>')
     .description('Print a transcript')
     .option('-n, --limit <count>', 'maximum messages', '100')

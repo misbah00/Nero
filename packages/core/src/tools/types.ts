@@ -28,6 +28,8 @@ export interface ToolContext {
   source: SourceInfo;
   signal: AbortSignal;
   approve: ApprovalHandler;
+  /** Snapshot a file before a mutating tool touches it, so the run can be undone. */
+  checkpoint?: (absolutePath: string) => Promise<void>;
   memory: MemoryService;
   userModel: UserModelService;
   skills: SkillsService;
@@ -55,7 +57,8 @@ export async function requireApproval(
   if (context.mode === 'build' && request.action === 'command' && request.risk !== 'high') return;
 
   const fullRequest: ApprovalRequest = { id: newId(), ...request };
-  const approved = await context.approve(fullRequest);
+  const decision = await context.approve(fullRequest);
+  const approved = typeof decision === 'boolean' ? decision : decision.approved;
   if (!approved) {
     throw new ApprovalDeniedError(
       `The user denied ${request.action}: ${request.summary}. Stay in ${context.mode} mode and ask before retrying.`,

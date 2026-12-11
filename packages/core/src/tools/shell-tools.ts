@@ -38,6 +38,7 @@ export const bashTool: Tool = {
     const danger = DANGEROUS_PATTERNS.find(({ pattern }) => pattern.test(command));
     await requireApproval(context, {
       action: 'command',
+      key: `command:${command}`,
       summary: truncate(command, 180),
       detail: danger ? `Potentially destructive command (${danger.reason}).` : `Working directory: ${context.workspace}`,
       risk: danger ? 'high' : 'medium',

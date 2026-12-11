@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Box, Static, Text, useApp, useInput } from 'ink';
 import {
   type AgentEvent,
+  type ApprovalDecision,
   type ApprovalRequest,
   type Mode,
   type NeroEngine,
@@ -45,6 +46,8 @@ const COMMANDS: Array<{ name: string; description: string }> = [
   { name: '/model', description: 'show or switch provider/model' },
   { name: '/new', description: 'start a fresh session' },
   { name: '/sessions', description: 'list recent sessions' },
+  { name: '/search', description: 'search sessions and messages' },
+  { name: '/undo', description: 'restore files changed by the last run' },
   { name: '/resume', description: 'resume a session by id' },
   { name: '/remember', description: 'save a durable fact' },
   { name: '/memory', description: 'search or list memories' },
@@ -159,7 +162,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const liveReasoningRef = useRef('');
   const activeToolRef = useRef<{ name: string; args: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const approvalResolveRef = useRef<((approved: boolean) => void) | null>(null);
+  const approvalResolveRef = useRef<((decision: boolean | ApprovalDecision) => void) | null>(null);
   const itemCounter = useRef(0);
   const exitTimer = useRef<NodeJS.Timeout | null>(null);
   const mountedRef = useRef(true);
@@ -234,18 +237,18 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     setLiveReasoning('');
   }
 
-  function requestApproval(request: ApprovalRequest): Promise<boolean> {
-    return new Promise<boolean>((resolve) => {
+  function requestApproval(request: ApprovalRequest): Promise<boolean | ApprovalDecision> {
+    return new Promise<boolean | ApprovalDecision>((resolve) => {
       approvalResolveRef.current = resolve;
       setApproval(request);
     });
   }
 
-  function resolveApproval(approved: boolean): void {
+  function resolveApproval(decision: boolean | ApprovalDecision): void {
     const resolve = approvalResolveRef.current;
     approvalResolveRef.current = null;
     setApproval(null);
-    resolve?.(approved);
+    resolve?.(decision);
   }
 
   function armExit(): void {
@@ -392,6 +395,50 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             '',
             'Use /resume <id> to continue one.',
           ].join('\n'),
+        });
+        return;
+      }
+      case '/search': {
+        if (!rest) {
+          addItem({ type: 'error', text: 'Usage: /search <text>' });
+          return;
+        }
+        const matches = engine.searchSessions(rest, { limit: 12 });
+        addItem({
+          type: 'notice',
+          text:
+            matches.length === 0
+              ? `No sessions matched “${rest}”.`
+              : [
+                  `Sessions matching “${rest}”:`,
+                  ...matches.map(
+                    (entry) =>
+                      `  ${entry.id}  ${entry.mode.toUpperCase().padEnd(5)}  ${entry.title}${entry.preview ? `\n    ${entry.preview}` : ''}`,
+                  ),
+                  '',
+                  'Use /resume <id> to continue one.',
+                ].join('\n'),
+        });
+        return;
+      }
+      case '/undo': {
+        await withBusy(async () => {
+          const result = await engine.undoLastRun(sessionRef.current.id);
+          if (!result) {
+            addItem({ type: 'notice', text: 'Nothing to undo in this session.' });
+            return;
+          }
+          const lines = [
+            result.files.length > 0
+              ? `Restored ${result.files.length} file${result.files.length === 1 ? '' : 's'} from the last run:`
+              : 'No files were restored.',
+            ...result.files.map((file) => `  ↶ ${file}`),
+          ];
+          if (result.failed.length > 0) {
+            lines.push('', 'Failed:');
+            for (const failure of result.failed) lines.push(`  ✖ ${failure.path} — ${failure.error}`);
+          }
+          addItem({ type: 'notice', text: lines.join('\n') });
         });
         return;
       }
@@ -755,11 +802,20 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
 
   useInput((inputValue, key) => {
     if (approval) {
-      if (inputValue.toLowerCase() === 'y') {
+      const answer = inputValue.toLowerCase();
+      if (answer === 'y') {
         resolveApproval(true);
         return;
       }
-      if (inputValue.toLowerCase() === 'n' || key.escape) {
+      if (answer === 's' && approval.key) {
+        resolveApproval({ approved: true, scope: 'session' });
+        return;
+      }
+      if (answer === 'a' && approval.key) {
+        resolveApproval({ approved: true, scope: 'project' });
+        return;
+      }
+      if (answer === 'n' || key.escape) {
         resolveApproval(false);
         return;
       }
@@ -969,7 +1025,9 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
           action={approval.action}
           summary={approval.summary}
           detail={approval.detail}
+          diff={approval.diff}
           risk={approval.risk}
+          canRemember={Boolean(approval.key)}
         />
       ) : busy ? (
         <Box marginTop={1}>

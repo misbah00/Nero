@@ -75,6 +75,8 @@ nero                 # open the interactive TUI
 nero chat            # same thing
 nero run "fix the failing tests" --mode plan
 nero sessions list
+nero sessions search "deploy checklist"
+nero sessions undo
 nero memory search "typescript preferences"
 nero schedule create "every weekday at 8:00 summarize my TODOs"
 nero gateway         # Telegram + Discord + API + scheduler
@@ -88,6 +90,8 @@ Inside the TUI:
 | `/mode build\|plan`, `/build`, `/plan` | Switch modes instantly |
 | `/model provider/model` | Switch model for the session and persist it as default |
 | `/new`, `/sessions`, `/resume [id]` | Manage conversations |
+| `/search <text>` | Search session titles and message contents |
+| `/undo` | Restore files changed by the latest run |
 | `/remember <fact>` | Store a durable memory |
 | `/memory [query]` | Browse or search memories |
 | `/skills`, `/skill <name>` | Browse, search and inspect skills |
@@ -115,7 +119,9 @@ echo "review this diff" | nero run -
 | **Build** | Automatic | Automatic | Automatic unless high-risk | Automatic |
 | **Plan** | Automatic | Ask first | Ask first | Ask first |
 
-High-risk commands (destructive shell operations, `sudo`, credential access, etc.) always require approval, even in Build mode. Every approval prompt shows the action, a human summary, the command or diff, and a risk level. In the TUI and desktop app you approve interactively; in Telegram and Discord you reply **yes/no**; headless/API calls deny by default.
+High-risk commands (destructive shell operations, `sudo`, credential access, etc.) always require approval, even in Build mode. Every approval prompt shows the action, a human summary, the command or diff, and a risk level. In the TUI press `y` to allow once, `s` to allow for the session, `a` to always allow that exact action in the workspace, or `n`/`Esc` to deny. The desktop dialog offers the same choices with a colored diff. In Telegram and Discord you reply **yes/no**; headless/API calls deny by default. Remembered session/workspace rules can be reviewed and cleared in desktop Settings.
+
+Before every file write or edit, Nero snapshots the previous contents under `~/.nero/checkpoints/`, grouped by agent run. Use `/undo` in the TUI, `nero sessions undo`, or **Undo run** in the desktop context rail to restore all files changed by the latest run (new files are deleted). Changes made through `bash` are not covered by snapshots.
 
 ## Providers
 
@@ -225,7 +231,7 @@ npm run desktop             # dev mode with Vite HMR
 npm run package -w @nero/desktop   # build installers into packages/desktop/release/
 ```
 
-Features: streaming chat with Markdown rendering, collapsible reasoning, plan cards, a slash-command palette, tool cards, mode toggle, provider/model picker, an **active-context rail** (agent status, token/step usage, pinned skills), a **session timeline** grouped by Today/Yesterday/Previous 7 days with message previews, a **memory explorer** with tag-cloud filtering and inline editing, a **skills manager** with enable/disable, import from URL/file/directory and per-session pinning, a user model viewer, schedule builder (natural language or cron), approval modal, native notifications, and a settings/paths panel.
+Features: streaming chat with Markdown rendering, collapsible reasoning, plan cards, a slash-command palette, a **global command palette** (`Ctrl/Cmd+K`) that searches sessions, messages, memories and skills and runs quick commands, tool cards, mode toggle, provider/model picker, an **active-context rail** (agent status, token/step usage, pinned skills, last-run file snapshots with one-click undo), a **session timeline** grouped by Today/Yesterday/Previous 7 days with message previews, a **memory explorer** with tag-cloud filtering and inline editing, a **skills manager** with enable/disable, import from URL/file/directory and per-session pinning, a user model viewer, schedule builder (natural language or cron), an approval dialog with colored diffs and remembered session/workspace rules, native notifications, and a settings/paths panel.
 
 Build targets: macOS (`dmg`, `zip`), Windows (`nsis`), Linux (`AppImage`, `deb`). Signing/notarization is left to your release pipeline.
 

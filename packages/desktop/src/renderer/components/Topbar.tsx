@@ -13,8 +13,10 @@ export function Topbar(props: {
   busy: boolean;
   usage: AgentUsage | null;
   onOpenSettings: () => void;
+  onSearch: () => void;
 }): React.ReactElement {
   const currentProvider = props.model.includes('/') ? props.model.slice(0, props.model.indexOf('/')) : '';
+  const searchShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
   const known = props.providers.providers.some((provider) =>
     [...provider.suggestedModels.map((model) => `${provider.id}/${model}`), provider.model ? `${provider.id}/${provider.model}` : ''].includes(
       props.model,
@@ -31,6 +33,12 @@ export function Topbar(props: {
       </div>
 
       <div className="topbar-controls">
+        <button className="topbar-search" onClick={props.onSearch} title="Search sessions, memories, skills and commands">
+          <span className="topbar-search-glyph">⌕</span>
+          <span className="topbar-search-label">Search</span>
+          <kbd>{searchShortcut}</kbd>
+        </button>
+
         <div className="mode-switch" role="group" aria-label="Mode">
           <button
             className={props.mode === 'build' ? 'active build' : ''}

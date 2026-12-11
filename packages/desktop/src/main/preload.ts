@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { GeneralSettingsPatch, Mode, ProviderSettings } from '@nero/core';
+import type { ApprovalScope, GeneralSettingsPatch, Mode, ProviderSettings } from '@nero/core';
 import { IPC } from '../shared/ipc';
 import type {
   ApprovalEnvelope,
@@ -31,6 +31,16 @@ const bridge: NeroBridge = {
     delete: (sessionId: string) => ipcRenderer.invoke(IPC.sessionsDelete, sessionId),
     setMode: (sessionId: string, mode: Mode) => ipcRenderer.invoke(IPC.sessionsMode, sessionId, mode),
     setSkills: (sessionId: string, skillIds: string[]) => ipcRenderer.invoke(IPC.sessionsSetSkills, sessionId, skillIds),
+    search: (query: string, limit?: number) => ipcRenderer.invoke(IPC.sessionsSearch, query, limit),
+    lastRun: (sessionId: string) => ipcRenderer.invoke(IPC.sessionsLastRun, sessionId),
+    undo: (sessionId: string) => ipcRenderer.invoke(IPC.sessionsUndo, sessionId),
+  },
+
+  approvals: {
+    list: (sessionId?: string, workspace?: string) =>
+      ipcRenderer.invoke(IPC.approvalRulesList, sessionId, workspace),
+    clear: (input: { id?: string; scope?: 'session' | 'project'; subject?: string }) =>
+      ipcRenderer.invoke(IPC.approvalRulesClear, input),
   },
 
   chat: {
@@ -46,8 +56,8 @@ const bridge: NeroBridge = {
       ipcRenderer.on(IPC.approvalRequest, handler);
       return () => ipcRenderer.removeListener(IPC.approvalRequest, handler);
     },
-    resolveApproval: (approvalId: string, approved: boolean) =>
-      ipcRenderer.invoke(IPC.approvalResolve, approvalId, approved),
+    resolveApproval: (approvalId: string, approved: boolean, scope?: ApprovalScope) =>
+      ipcRenderer.invoke(IPC.approvalResolve, approvalId, approved, scope),
   },
 
   memory: {

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AgentUsage,
   ApprovalRequest,
+  ApprovalScope,
+  CheckpointSummary,
   EngineStatus,
   MemoryKind,
   Mode,
@@ -13,6 +15,7 @@ import type { ApprovalEnvelope, ChatEventEnvelope, ProviderList } from '../share
 import { Sidebar, type View } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
 import { ContextPanel } from './components/ContextPanel';
+import { CommandPalette } from './components/CommandPalette';
 import { ChatView } from './views/ChatView';
 import { MemoryView } from './views/MemoryView';
 import { SkillsView } from './views/SkillsView';
@@ -104,6 +107,8 @@ export function App(): React.ReactElement {
   const [usage, setUsage] = useState<AgentUsage | null>(null);
   const [approvals, setApprovals] = useState<Array<{ approvalId: string; request: ApprovalRequest }>>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [lastRun, setLastRun] = useState<CheckpointSummary | null>(null);
 
   const currentSessionRef = useRef<Session | null>(null);
   const modeRef = useRef<Mode>('build');
@@ -146,6 +151,19 @@ export function App(): React.ReactElement {
     return list;
   }, []);
 
+  const refreshLastRun = useCallback(async () => {
+    const session = currentSessionRef.current;
+    if (!session) {
+      setLastRun(null);
+      return;
+    }
+    try {
+      setLastRun((await window.nero.sessions.lastRun(session.id)) ?? null);
+    } catch {
+      setLastRun(null);
+    }
+  }, []);
+
   const openSession = useCallback(
     async (session: Session) => {
       if (busyRef.current) {
@@ -164,8 +182,9 @@ export function App(): React.ReactElement {
       modeRef.current = loaded.session.mode;
       setUsage(null);
       setView('chat');
+      await refreshLastRun();
     },
-    [setBusy],
+    [refreshLastRun, setBusy],
   );
 
   const newSession = useCallback(async () => {
@@ -186,7 +205,8 @@ export function App(): React.ReactElement {
     modeRef.current = session.mode;
     setView('chat');
     await refreshSessions();
-  }, [refreshSessions, setBusy]);
+    await refreshLastRun();
+  }, [refreshLastRun, refreshSessions, setBusy]);
 
   const deleteSession = useCallback(
     async (session: Session) => {
@@ -199,6 +219,7 @@ export function App(): React.ReactElement {
           currentSessionRef.current = null;
           setCurrentSession(null);
           setMessages([]);
+          setLastRun(null);
         }
       }
       toast('Session deleted.');
@@ -233,6 +254,7 @@ export function App(): React.ReactElement {
           setMessages(mapStoredMessages(loaded.messages));
           setModeState(loaded.session.mode);
           modeRef.current = loaded.session.mode;
+          setLastRun((await window.nero.sessions.lastRun(loaded.session.id)) ?? null);
         }
         setBooted(true);
       } catch (error) {
@@ -399,6 +421,7 @@ export function App(): React.ReactElement {
           hadAssistantTextRef.current = false;
           void refreshSessions();
           void refreshStatus();
+          void refreshLastRun();
           break;
         }
         case 'error':
@@ -412,16 +435,18 @@ export function App(): React.ReactElement {
           reasoningIdRef.current = null;
           hadAssistantTextRef.current = false;
           void refreshSessions();
+          void refreshLastRun();
           break;
         default:
           break;
       }
     });
     return unsubscribe;
-  }, [refreshSessions, refreshStatus, setBusy]);
+  }, [refreshLastRun, refreshSessions, refreshStatus, setBusy]);
 
   useEffect(() => {
     const unsubscribe = window.nero.chat.onApproval((envelope: ApprovalEnvelope) => {
+      setPaletteOpen(false);
       setApprovals((previous) => [...previous, envelope]);
     });
     return unsubscribe;
@@ -518,10 +543,47 @@ export function App(): React.ReactElement {
     setStatus((previous) => (previous ? { ...previous, model: value } : previous));
   }, []);
 
-  const resolveApproval = useCallback(async (approvalId: string, approved: boolean) => {
-    await window.nero.chat.resolveApproval(approvalId, approved);
+  const resolveApproval = useCallback(async (approvalId: string, approved: boolean, scope?: ApprovalScope) => {
+    await window.nero.chat.resolveApproval(approvalId, approved, scope);
     setApprovals((previous) => previous.filter((entry) => entry.approvalId !== approvalId));
   }, []);
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent): void => {
+      if (approvals.length > 0) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((value) => !value);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [approvals.length]);
+
+  const undoLastRun = useCallback(async () => {
+    const session = currentSessionRef.current;
+    if (!session || busyRef.current) return;
+    const count = lastRun?.files.length;
+    if (!window.confirm(`Restore ${count ?? 'all'} changed file${count === 1 ? '' : 's'} from the last run?`)) {
+      return;
+    }
+    try {
+      const result = await window.nero.sessions.undo(session.id);
+      if (!result) {
+        toast('Nothing to undo.');
+        return;
+      }
+      if (result.failed.length > 0) {
+        toast(`Restored ${result.files.length} file(s); ${result.failed.length} failed.`);
+      } else {
+        toast(`Restored ${result.files.length} file${result.files.length === 1 ? '' : 's'} from the last run.`);
+      }
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error));
+    } finally {
+      await refreshLastRun();
+    }
+  }, [lastRun, refreshLastRun, toast]);
 
   const setSessionSkills = useCallback(
     async (skillIds: string[]) => {
@@ -677,6 +739,7 @@ export function App(): React.ReactElement {
           busy={busy}
           usage={usage}
           onOpenSettings={() => setView('settings')}
+          onSearch={() => setPaletteOpen(true)}
         />
         <div className="content" ref={scrollerRef}>
           {view === 'chat' ? (
@@ -697,6 +760,8 @@ export function App(): React.ReactElement {
                 busy={busy}
                 usage={usage}
                 status={status}
+                lastRun={lastRun}
+                onUndo={() => void undoLastRun()}
                 onUnpin={(skillId) =>
                   void setSessionSkills((currentSessionRef.current?.skillIds ?? []).filter((id) => id !== skillId))
                 }
@@ -728,6 +793,7 @@ export function App(): React.ReactElement {
             <SettingsView
               status={status}
               config={config}
+              sessionId={currentSession?.id}
               onModel={(value) => void changeModel(value)}
               onReveal={(target) => void window.nero.revealPath(target)}
               onUpdateGeneral={async (patch) => {
@@ -755,9 +821,21 @@ export function App(): React.ReactElement {
       {approvals[0] ? (
         <ApprovalModal
           request={approvals[0].request}
-          onResolve={(approved) => void resolveApproval(approvals[0]!.approvalId, approved)}
+          onResolve={(approved, scope) => void resolveApproval(approvals[0]!.approvalId, approved, scope)}
         />
       ) : null}
+
+      <CommandPalette
+        open={paletteOpen}
+        recentSessions={sessions}
+        currentSessionId={currentSession?.id}
+        canUndo={Boolean(lastRun)}
+        onClose={() => setPaletteOpen(false)}
+        onOpenSession={(session) => void openSession(session)}
+        onCommand={(command) => void runCommand(command)}
+        onNavigate={(next) => setView(next)}
+        onUndo={() => void undoLastRun()}
+      />
 
       {notice ? <div className="toast">{notice}</div> : null}
       <div className="statusline">

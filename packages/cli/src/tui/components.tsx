@@ -230,14 +230,19 @@ export function ApprovalPanel({
   action,
   summary,
   detail,
+  diff,
   risk,
+  canRemember,
 }: {
   action: string;
   summary: string;
   detail?: string;
+  diff?: string;
   risk: string;
+  canRemember?: boolean;
 }): React.ReactElement {
   const riskColor = risk === 'high' ? palette.red : risk === 'medium' ? palette.accent : palette.green;
+  const diffLines = diff ? diff.split('\n') : [];
   return (
     <Box
       flexDirection="column"
@@ -254,10 +259,40 @@ export function ApprovalPanel({
         <Text color={riskColor}>{risk} risk</Text>
       </Text>
       <Text>{summary}</Text>
-      {detail ? <Text dimColor>{detail}</Text> : null}
+      {detail && diffLines.length === 0 ? <Text dimColor>{detail}</Text> : null}
+      {diffLines.length > 0 ? (
+        <Box flexDirection="column" marginTop={1}>
+          {diffLines.slice(0, 20).map((line, index) => {
+            const added = line.startsWith('+') && !line.startsWith('+++');
+            const removed = line.startsWith('-') && !line.startsWith('---');
+            return (
+              <Text
+                key={index}
+                color={added ? palette.green : removed ? palette.red : line.startsWith('@@') ? palette.accent : undefined}
+                dimColor={!added && !removed}
+              >
+                {line || ' '}
+              </Text>
+            );
+          })}
+          {diffLines.length > 20 ? (
+            <Text dimColor>… {diffLines.length - 20} more diff lines (desktop shows the full diff)</Text>
+          ) : null}
+        </Box>
+      ) : null}
       <Text>
         <Text color={palette.green}>y</Text>
-        <Text dimColor> allow once · </Text>
+        <Text dimColor> allow once</Text>
+        {canRemember ? (
+          <>
+            <Text dimColor> · </Text>
+            <Text color={palette.accent}>s</Text>
+            <Text dimColor> allow for session · </Text>
+            <Text color={palette.accent}>a</Text>
+            <Text dimColor> always allow here</Text>
+          </>
+        ) : null}
+        <Text dimColor> · </Text>
         <Text color={palette.red}>n</Text>
         <Text dimColor> deny</Text>
       </Text>

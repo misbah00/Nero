@@ -14,7 +14,9 @@ import {
   NeroEngine,
   newId,
   truncate,
+  type ApprovalDecision,
   type ApprovalRequest,
+  type ApprovalScope,
   type GeneralSettingsPatch,
   type Mode,
   type ProviderSettings,
@@ -40,7 +42,11 @@ let quitting = false;
 const controllers = new Map<string, AbortController>();
 const pendingApprovals = new Map<
   string,
-  { requestId: string; resolve: (approved: boolean) => void; timer: NodeJS.Timeout }
+  {
+    requestId: string;
+    resolve: (decision: boolean | ApprovalDecision) => void;
+    timer: NodeJS.Timeout;
+  }
 >();
 
 class DesktopNotifier implements ScheduleNotifier {
@@ -215,6 +221,22 @@ function registerIpc(): void {
   ipcMain.handle(IPC.sessionsSetSkills, (_event, sessionId: string, skillIds: string[]) => {
     ensureEngine().setSessionSkills(sessionId, skillIds);
   });
+  ipcMain.handle(IPC.sessionsSearch, (_event, query: string, limit?: number) =>
+    ensureEngine().searchSessions(query, { limit }),
+  );
+  ipcMain.handle(IPC.sessionsLastRun, (_event, sessionId: string) =>
+    ensureEngine().getLastRun(sessionId),
+  );
+  ipcMain.handle(IPC.sessionsUndo, (_event, sessionId: string) => ensureEngine().undoLastRun(sessionId));
+
+  ipcMain.handle(IPC.approvalRulesList, (_event, sessionId?: string, workspace?: string) =>
+    ensureEngine().listApprovalRules(sessionId, workspace),
+  );
+  ipcMain.handle(
+    IPC.approvalRulesClear,
+    (_event, input: { id?: string; scope?: 'session' | 'project'; subject?: string }) =>
+      ensureEngine().clearApprovalRules(input),
+  );
 
   ipcMain.handle(IPC.chatStart, (event: IpcMainInvokeEvent, request: ChatStartRequest) => {
     const current = ensureEngine();
@@ -222,8 +244,8 @@ function registerIpc(): void {
     const controller = new AbortController();
     controllers.set(request.requestId, controller);
 
-    const approve = (approval: ApprovalRequest): Promise<boolean> =>
-      new Promise<boolean>((resolve) => {
+    const approve = (approval: ApprovalRequest): Promise<boolean | ApprovalDecision> =>
+      new Promise<boolean | ApprovalDecision>((resolve) => {
         if (sender.isDestroyed() || controller.signal.aborted) {
           resolve(false);
           return;
@@ -291,14 +313,21 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.handle(IPC.approvalResolve, (_event, approvalId: string, approved: boolean) => {
-    const entry = pendingApprovals.get(approvalId);
-    if (!entry) return false;
-    clearTimeout(entry.timer);
-    pendingApprovals.delete(approvalId);
-    entry.resolve(Boolean(approved));
-    return true;
-  });
+  ipcMain.handle(
+    IPC.approvalResolve,
+    (_event, approvalId: string, approved: boolean, scope?: ApprovalScope) => {
+      const entry = pendingApprovals.get(approvalId);
+      if (!entry) return false;
+      clearTimeout(entry.timer);
+      pendingApprovals.delete(approvalId);
+      if (approved && scope && scope !== 'once') {
+        entry.resolve({ approved: true, scope });
+      } else {
+        entry.resolve(Boolean(approved));
+      }
+      return true;
+    },
+  );
 
   ipcMain.handle(IPC.memoryList, (_event, options?: { limit?: number; kind?: string }) =>
     ensureEngine().listMemories({

@@ -2070,3 +2070,285 @@ kbd {
     display: none;
   }
 }
+
+/* ── Global command palette ────────────────────────────────────────────── */
+
+.palette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 12vh 20px 20px;
+  background: rgba(4, 5, 8, 0.62);
+  backdrop-filter: blur(3px);
+  animation: fade-in 0.12s ease-out;
+}
+
+.palette {
+  width: min(640px, 100%);
+  max-height: 68vh;
+  display: flex;
+  flex-direction: column;
+  background: #10131a;
+  border: 1px solid #2a3140;
+  border-radius: 14px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  animation: rise 0.14s ease-out;
+}
+
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 15px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.palette-glyph {
+  color: var(--accent);
+  font-size: 17px;
+}
+
+.palette-search input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--text);
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.palette-search kbd,
+.palette-footer kbd {
+  border: 1px solid #303746;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 1px 5px;
+  color: var(--faint);
+  font-size: 10px;
+  font-family: var(--mono);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.palette-list {
+  overflow-y: auto;
+  padding: 6px;
+  min-height: 80px;
+}
+
+.palette-group {
+  padding: 8px 10px 4px;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--faint);
+}
+
+.palette-item {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-soft);
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.palette-item.active {
+  background: rgba(245, 166, 35, 0.11);
+}
+
+.palette-label {
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 46%;
+}
+
+.palette-hint {
+  flex: 1;
+  min-width: 0;
+  color: var(--faint);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette-empty {
+  padding: 26px 14px;
+  text-align: center;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.palette-footer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.palette-footer kbd {
+  margin-right: 3px;
+}
+
+.palette-session {
+  margin-left: auto;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+/* ── Topbar search ─────────────────────────────────────────────────────── */
+
+.topbar-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--muted);
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.topbar-search:hover {
+  border-color: #3a4354;
+  color: var(--text-soft);
+}
+
+.topbar-search-glyph {
+  color: var(--accent);
+}
+
+.topbar-search kbd {
+  border: 1px solid #303746;
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 9px;
+  color: var(--faint);
+  font-family: var(--mono);
+}
+
+/* ── Approval diff and remembered scope actions ────────────────────────── */
+
+.approval {
+  width: min(780px, 94vw);
+}
+
+.approval-diff {
+  margin: 10px 0 0;
+  max-height: 44vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #0b0d12;
+  padding: 8px 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.diff-line {
+  padding: 0 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--muted);
+}
+
+.diff-add {
+  background: rgba(74, 222, 128, 0.09);
+  color: #9fe8b5;
+}
+
+.diff-del {
+  background: rgba(255, 107, 107, 0.09);
+  color: #ffabab;
+}
+
+.diff-hunk {
+  color: var(--accent-soft);
+  background: rgba(245, 166, 35, 0.05);
+}
+
+.diff-meta {
+  color: var(--faint);
+}
+
+.approval-actions-rich {
+  flex-wrap: wrap;
+}
+
+.approval-actions-rich .button {
+  font-size: 11.5px;
+}
+
+/* ── Run checkpoints in the context rail ───────────────────────────────── */
+
+.run-summary {
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.run-files {
+  gap: 3px;
+}
+
+.run-files li {
+  padding: 3px 6px;
+  background: rgba(255, 255, 255, 0.02);
+  border-color: var(--border-soft);
+}
+
+.run-file {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.run-more {
+  color: var(--faint) !important;
+  font-size: 10.5px;
+  padding-left: 6px !important;
+}
+
+.tag.scope-session {
+  color: var(--accent-soft);
+  border-color: rgba(245, 166, 35, 0.25);
+  background: rgba(245, 166, 35, 0.08);
+}
+
+.tag.scope-project {
+  color: #9fe8b5;
+  border-color: rgba(74, 222, 128, 0.25);
+  background: rgba(74, 222, 128, 0.08);
+}
+
+@media (max-width: 900px) {
+  .topbar-search-label {
+    display: none;
+  }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

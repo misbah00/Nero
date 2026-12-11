@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { AgentUsage, EngineStatus, Mode, Session, Skill } from '@nero/core';
+import type { AgentUsage, CheckpointSummary, EngineStatus, Mode, Session, Skill } from '@nero/core';
 
 /**
  * Right-hand context rail for the chat view: what the agent is doing right now,
@@ -11,6 +11,8 @@ export function ContextPanel(props: {
   busy: boolean;
   usage: AgentUsage | null;
   status: EngineStatus;
+  lastRun: CheckpointSummary | null;
+  onUndo: () => void;
   onUnpin: (skillId: string) => void;
   onOpenSkills: () => void;
 }): React.ReactElement {
@@ -107,6 +109,36 @@ export function ContextPanel(props: {
           <span>Skills</span>
           <span>{props.status.skills}</span>
         </div>
+      </div>
+
+      <div className="context-card">
+        <div className="context-title">Last run</div>
+        {props.lastRun ? (
+          <>
+            <div className="run-summary">
+              {props.lastRun.files.length} file{props.lastRun.files.length === 1 ? '' : 's'} changed
+            </div>
+            <ul className="context-list run-files">
+              {props.lastRun.files.slice(0, 4).map((file) => (
+                <li key={file}>
+                  <span className="context-skill run-file" title={file}>{file}</span>
+                </li>
+              ))}
+              {props.lastRun.files.length > 4 ? (
+                <li className="run-more">+{props.lastRun.files.length - 4} more</li>
+              ) : null}
+            </ul>
+            <button className="button small ghost" disabled={props.busy} onClick={props.onUndo}>
+              ↶ Undo run
+            </button>
+          </>
+        ) : (
+          <p className="context-hint">
+            {props.busy
+              ? 'A run is in progress. File snapshots are created automatically.'
+              : 'No file changes to undo yet. Only write_file/edit_file changes are snapshotted.'}
+          </p>
+        )}
       </div>
     </aside>
   );

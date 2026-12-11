@@ -43,6 +43,8 @@ export interface AgentDependencies {
   schedules: ScheduleToolApi;
   logger: Logger;
   onRunComplete?: (completion: RunCompletion) => void;
+  /** Snapshot a workspace file before it is mutated (used for run undo). */
+  checkpoint?: (absolutePath: string) => Promise<void>;
 }
 
 export interface AgentOptions {
@@ -419,6 +421,7 @@ export class Agent {
               source: this.source,
               signal: this.signal,
               approve: this.approve,
+              checkpoint: this.deps.checkpoint,
               memory: this.deps.memory,
               userModel: this.deps.userModel,
               skills: this.deps.skills,

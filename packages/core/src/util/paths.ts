@@ -8,6 +8,7 @@ export interface NeroPaths {
   databaseFile: string;
   skillsDir: string;
   logsDir: string;
+  checkpointsDir: string;
   userModelFile: string;
   workspace: string;
 }
@@ -30,13 +31,14 @@ export function resolveNeroPaths(options: { home?: string; workspace?: string } 
     databaseFile: path.join(home, 'nero.db'),
     skillsDir: path.join(home, 'skills'),
     logsDir: path.join(home, 'logs'),
+    checkpointsDir: path.join(home, 'checkpoints'),
     userModelFile: path.join(home, 'USER.md'),
     workspace,
   };
 }
 
 export function ensureNeroDirs(paths: NeroPaths): void {
-  for (const dir of [paths.home, paths.skillsDir, paths.logsDir]) {
+  for (const dir of [paths.home, paths.skillsDir, paths.logsDir, paths.checkpointsDir]) {
     fs.mkdirSync(dir, { recursive: true });
   }
   fs.mkdirSync(path.join(paths.workspace, '.nero'), { recursive: true });

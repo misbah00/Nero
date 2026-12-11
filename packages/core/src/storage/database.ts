@@ -110,6 +110,33 @@ CREATE TABLE IF NOT EXISTS usage_events (
   completion_tokens INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS checkpoints (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  run_id TEXT NOT NULL,
+  workspace TEXT NOT NULL DEFAULT '',
+  file_path TEXT NOT NULL,
+  relative_path TEXT NOT NULL,
+  backup_path TEXT,
+  existed INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  undone_at TEXT,
+  UNIQUE(run_id, file_path)
+);
+CREATE INDEX IF NOT EXISTS idx_checkpoints_session ON checkpoints(session_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS approval_rules (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  rule_key TEXT NOT NULL,
+  action TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(scope, subject, rule_key)
+);
+CREATE INDEX IF NOT EXISTS idx_approval_rules_subject ON approval_rules(scope, subject);
 `;
 
 export class NeroDatabase {
@@ -140,6 +167,7 @@ export class NeroDatabase {
     addColumn('sessions', 'skill_ids', `TEXT NOT NULL DEFAULT '[]'`);
     addColumn('skills', 'enabled', 'INTEGER NOT NULL DEFAULT 1');
     addColumn('skills', 'origin', 'TEXT');
+    addColumn('checkpoints', 'workspace', `TEXT NOT NULL DEFAULT ''`);
   }
 
   private statement(sql: string): StatementSync {

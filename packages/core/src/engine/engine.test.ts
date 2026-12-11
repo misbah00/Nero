@@ -133,6 +133,13 @@ describe('NeroEngine', () => {
       engine.sessions.appendMessage(session.id, { role: 'user', content: 'hello preview text' });
       expect(engine.listSessions()[0]?.preview).toContain('hello preview text');
 
+      engine.sessions.appendMessage(session.id, { role: 'assistant', content: 'deployment checklist is ready' });
+      const searched = engine.searchSessions('deployment');
+      expect(searched.map((entry) => entry.id)).toContain(session.id);
+      expect(searched[0]?.preview).toContain('deployment checklist');
+      expect(engine.searchSessions('Pinned session').map((entry) => entry.id)).toContain(session.id);
+      expect(engine.searchSessions('nothing-matches-this-query')).toHaveLength(0);
+
       const memory = await engine.remember('Prefers pnpm', { tags: ['workflow'] });
       expect(await engine.getMemoryTags()).toContain('workflow');
       const updated = await engine.updateMemory(memory.id, {

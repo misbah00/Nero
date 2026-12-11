@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -128,7 +128,8 @@ describe('agent mode enforcement', () => {
       );
 
       expect(approvals).toHaveLength(1);
-      expect(approvals[0]).toMatchObject({ action: 'write' });
+      expect(approvals[0]).toMatchObject({ action: 'write', key: 'write:note.txt' });
+      expect(approvals[0]?.diff).toContain('+hello');
       expect(existsSync(path.join(workspace, 'note.txt'))).toBe(false);
 
       const toolResult = events.find((event) => event.type === 'tool-result');
@@ -210,6 +211,114 @@ describe('agent mode enforcement', () => {
 
       expect(approvals).toHaveLength(1);
       expect(approvals[0]).toMatchObject({ action: 'command', risk: 'high' });
+    } finally {
+      await engine.dispose();
+    }
+  });
+
+  it('restores changed files and removes new files when undoing the last run', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-agent-ws-');
+    writeFileSync(path.join(workspace, 'note.txt'), 'original content\n');
+    vi.stubGlobal(
+      'fetch',
+      mockProvider([
+        () => sse([
+          toolCall('call_edit', 'write_file', { path: 'note.txt', content: 'rewritten content\n' }),
+          finish('tool_calls'),
+        ]),
+        () => sse([
+          toolCall('call_new', 'write_file', { path: 'fresh.txt', content: 'brand new\n' }),
+          finish('tool_calls'),
+        ]),
+        () => sse([text('Done.'), finish('stop')]),
+      ]),
+    );
+
+    const engine = await createEngine(home, workspace);
+    try {
+      const session = engine.createSession({ mode: 'build', workspace });
+      await collect(
+        engine.chat('Rewrite note and add fresh', {
+          sessionId: session.id,
+          mode: 'build',
+          learn: false,
+          approve: async () => true,
+        }),
+      );
+
+      expect(readFileSync(path.join(workspace, 'note.txt'), 'utf8')).toBe('rewritten content\n');
+      expect(readFileSync(path.join(workspace, 'fresh.txt'), 'utf8')).toBe('brand new\n');
+      expect(engine.getLastRun(session.id)?.files.sort()).toEqual(['fresh.txt', 'note.txt']);
+
+      const result = await engine.undoLastRun(session.id);
+      expect(result?.failed).toEqual([]);
+      expect(result?.files.sort()).toEqual(['fresh.txt', 'note.txt']);
+      expect(readFileSync(path.join(workspace, 'note.txt'), 'utf8')).toBe('original content\n');
+      expect(existsSync(path.join(workspace, 'fresh.txt'))).toBe(false);
+      expect(engine.getLastRun(session.id)).toBeUndefined();
+    } finally {
+      await engine.dispose();
+    }
+  });
+
+  it('remembers approved writes for the session and skips the prompt', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-agent-ws-');
+    vi.stubGlobal(
+      'fetch',
+      mockProvider([
+        () => sse([
+          toolCall('call_first', 'write_file', { path: 'note.txt', content: 'first' }),
+          finish('tool_calls'),
+        ]),
+        () => sse([text('First done.'), finish('stop')]),
+        () => sse([
+          toolCall('call_second', 'write_file', { path: 'note.txt', content: 'second' }),
+          finish('tool_calls'),
+        ]),
+        () => sse([text('Second done.'), finish('stop')]),
+      ]),
+    );
+
+    const engine = await createEngine(home, workspace);
+    let prompts = 0;
+    try {
+      const session = engine.createSession({ mode: 'plan', workspace });
+      await collect(
+        engine.chat('Write note', {
+          sessionId: session.id,
+          mode: 'plan',
+          learn: false,
+          approve: async () => {
+            prompts += 1;
+            return { approved: true, scope: 'session' };
+          },
+        }),
+      );
+      expect(prompts).toBe(1);
+      expect(engine.listApprovalRules(session.id, workspace)).toHaveLength(1);
+      expect(engine.listApprovalRules(session.id, workspace)[0]).toMatchObject({
+        scope: 'session',
+        key: 'write:note.txt',
+      });
+
+      await collect(
+        engine.chat('Write note again', {
+          sessionId: session.id,
+          mode: 'plan',
+          learn: false,
+          approve: async () => {
+            prompts += 1;
+            return true;
+          },
+        }),
+      );
+      expect(prompts).toBe(1);
+      expect(readFileSync(path.join(workspace, 'note.txt'), 'utf8')).toBe('second');
+
+      expect(engine.clearApprovalRules({ scope: 'session', subject: session.id })).toBe(1);
+      expect(engine.listApprovalRules(session.id, workspace)).toHaveLength(0);
     } finally {
       await engine.dispose();
     }

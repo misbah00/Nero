@@ -2,7 +2,10 @@ import path from 'node:path';
 import { CronPattern } from 'croner';
 import type {
   AgentEvent,
+  ApprovalDecision,
   ApprovalHandler,
+  ApprovalRule,
+  CheckpointSummary,
   LLMProvider,
   MemoryEntry,
   MemoryKind,
@@ -14,6 +17,7 @@ import type {
   Skill,
   SourceInfo,
   StoredMessage,
+  UndoResult,
   UserModel,
 } from '../types.js';
 import {
@@ -30,6 +34,9 @@ import { MemoryStore } from '../storage/memories.js';
 import { UserModelStore } from '../storage/user-model.js';
 import { SkillStore } from '../storage/skills.js';
 import { ScheduleStore } from '../storage/schedules.js';
+import { CheckpointStore } from '../storage/checkpoints.js';
+import { ApprovalRuleStore } from '../storage/approval-rules.js';
+import { CheckpointService } from '../checkpoints/checkpoint-service.js';
 import { MemoryService } from '../memory/memory-service.js';
 import { UserModelService } from '../memory/user-model-service.js';
 import { LearningService } from '../memory/learning.js';
@@ -53,6 +60,7 @@ import {
 import { nextRunFor, ScheduleRunner, type ScheduleNotifier, validateCron } from '../scheduler/runner.js';
 import { resolveNeroPaths, type NeroPaths } from '../util/paths.js';
 import { titleFromPrompt } from '../util/text.js';
+import { newId } from '../util/ids.js';
 import type { ScheduleToolApi } from '../tools/types.js';
 import type { AgentUsage, GeneralSettingsPatch, ProviderSettings } from '../types.js';
 
@@ -109,6 +117,10 @@ export interface EngineStatus {
 
 export const NERO_VERSION = '0.1.0';
 
+function normalizeApproval(value: boolean | ApprovalDecision): ApprovalDecision {
+  return typeof value === 'boolean' ? { approved: value, scope: 'once' } : { ...value, scope: value.scope ?? 'once' };
+}
+
 /**
  * Nero Core Engine. Owns storage, providers, tools, memory, learning and the
  * scheduler. Every surface (CLI, desktop, gateway) is a thin adapter over this.
@@ -123,6 +135,8 @@ export class NeroEngine {
   readonly skills: SkillsService;
   readonly schedulesStore: ScheduleStore;
   readonly tools: ToolRegistry;
+  readonly approvalRules: ApprovalRuleStore;
+  readonly checkpoints: CheckpointService;
 
   private readonly db: NeroDatabase;
   private readonly learning: LearningService;
@@ -144,6 +158,8 @@ export class NeroEngine {
     schedules: ScheduleStore,
     tools: ToolRegistry,
     learning: LearningService,
+    approvalRules: ApprovalRuleStore,
+    checkpoints: CheckpointService,
   ) {
     this.config = config;
     this.paths = paths;
@@ -156,6 +172,8 @@ export class NeroEngine {
     this.schedulesStore = schedules;
     this.tools = tools;
     this.learning = learning;
+    this.approvalRules = approvalRules;
+    this.checkpoints = checkpoints;
   }
 
   static async create(options: NeroEngineOptions = {}): Promise<NeroEngine> {
@@ -190,6 +208,12 @@ export class NeroEngine {
       logger,
     );
     const tools = new ToolRegistry();
+    const approvalRules = new ApprovalRuleStore(db);
+    const checkpoints = new CheckpointService(
+      new CheckpointStore(db),
+      loaded.paths.checkpointsDir,
+      loaded.paths.workspace,
+    );
     const learning = new LearningService({
       memory,
       userModel,
@@ -210,6 +234,8 @@ export class NeroEngine {
       scheduleStore,
       tools,
       learning,
+      approvalRules,
+      checkpoints,
     );
 
     engine.configureEmbeddings();
@@ -376,6 +402,10 @@ export class NeroEngine {
     return this.sessions.list(options);
   }
 
+  searchSessions(query: string, options: { workspace?: string; limit?: number } = {}): Session[] {
+    return this.sessions.search(query, options);
+  }
+
   getMessages(sessionId: string, limit = 400): StoredMessage[] {
     return this.sessions.getMessages(sessionId, limit);
   }
@@ -389,7 +419,27 @@ export class NeroEngine {
   }
 
   deleteSession(sessionId: string): void {
+    void this.checkpoints.clearSession(sessionId);
     this.sessions.delete(sessionId);
+  }
+
+  getLastRun(sessionId: string): CheckpointSummary | undefined {
+    return this.checkpoints.lastRun(sessionId);
+  }
+
+  undoLastRun(sessionId: string): Promise<UndoResult | undefined> {
+    return this.checkpoints.undoLastRun(sessionId);
+  }
+
+  listApprovalRules(sessionId?: string, workspace?: string): ApprovalRule[] {
+    const rules: ApprovalRule[] = [];
+    if (sessionId) rules.push(...this.approvalRules.list({ scope: 'session', subject: sessionId }));
+    if (workspace) rules.push(...this.approvalRules.list({ scope: 'project', subject: workspace }));
+    return rules.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  clearApprovalRules(input: { id?: string; scope?: 'session' | 'project'; subject?: string }): number {
+    return this.approvalRules.clear(input);
   }
 
   async *chat(input: string, options: ChatOptions = {}): AsyncGenerator<AgentEvent> {
@@ -429,6 +479,28 @@ export class NeroEngine {
     }
 
     const source: SourceInfo = options.source ?? { channel: 'cli' };
+    const runId = newId();
+    const sessionId = session.id;
+    const surfaceApprove: ApprovalHandler = options.approve ?? (async () => false);
+    const approve = async (request: Parameters<ApprovalHandler>[0]): Promise<boolean> => {
+      if (request.key) {
+        if (this.approvalRules.match('session', sessionId, request.key)) return true;
+        if (this.approvalRules.match('project', workspace, request.key)) return true;
+      }
+      const decision = normalizeApproval(await surfaceApprove(request));
+      if (decision.approved && request.key && decision.scope && decision.scope !== 'once') {
+        this.approvalRules.add({
+          id: newId(),
+          scope: decision.scope,
+          subject: decision.scope === 'session' ? sessionId : workspace,
+          key: request.key,
+          action: request.action,
+          summary: request.summary,
+          createdAt: new Date().toISOString(),
+        });
+      }
+      return decision.approved;
+    };
     const agent = new Agent({
       deps: {
         config: this.config,
@@ -440,13 +512,14 @@ export class NeroEngine {
         schedules: this.scheduleToolApi(),
         logger: this.logger,
         onRunComplete: (completion) => this.handleRunComplete(completion),
+        checkpoint: (absolutePath) => this.checkpoints.capture(sessionId, runId, absolutePath, workspace),
       },
       session,
       provider,
       mode,
       source,
       signal: options.signal ?? new AbortController().signal,
-      approve: options.approve ?? (async () => false),
+      approve,
       learn: options.learn ?? true,
       isScheduled: options.isScheduled ?? false,
     });

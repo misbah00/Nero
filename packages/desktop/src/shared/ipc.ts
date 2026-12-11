@@ -1,6 +1,9 @@
 import type {
   AgentEvent,
   ApprovalRequest,
+  ApprovalRule,
+  ApprovalScope,
+  CheckpointSummary,
   EngineStatus,
   GeneralSettingsPatch,
   MemoryEntry,
@@ -13,6 +16,7 @@ import type {
   Session,
   Skill,
   StoredMessage,
+  UndoResult,
   UserModel,
 } from '@nero/core';
 
@@ -30,11 +34,16 @@ export const IPC = {
   sessionsDelete: 'nero:sessions:delete',
   sessionsMode: 'nero:sessions:mode',
   sessionsSetSkills: 'nero:sessions:set-skills',
+  sessionsSearch: 'nero:sessions:search',
+  sessionsLastRun: 'nero:sessions:last-run',
+  sessionsUndo: 'nero:sessions:undo',
   chatStart: 'nero:chat:start',
   chatCancel: 'nero:chat:cancel',
   chatEvent: 'nero:chat:event',
   approvalRequest: 'nero:approval:request',
   approvalResolve: 'nero:approval:resolve',
+  approvalRulesList: 'nero:approval-rules:list',
+  approvalRulesClear: 'nero:approval-rules:clear',
   memoryList: 'nero:memory:list',
   memorySearch: 'nero:memory:search',
   memoryAdd: 'nero:memory:add',
@@ -133,6 +142,9 @@ export interface NeroBridge {
     delete(sessionId: string): Promise<boolean>;
     setMode(sessionId: string, mode: Mode): Promise<void>;
     setSkills(sessionId: string, skillIds: string[]): Promise<void>;
+    search(query: string, limit?: number): Promise<Session[]>;
+    lastRun(sessionId: string): Promise<CheckpointSummary | undefined>;
+    undo(sessionId: string): Promise<UndoResult | undefined>;
   };
 
   chat: {
@@ -140,7 +152,12 @@ export interface NeroBridge {
     cancel(requestId: string): Promise<void>;
     onEvent(listener: (envelope: ChatEventEnvelope) => void): () => void;
     onApproval(listener: (envelope: ApprovalEnvelope) => void): () => void;
-    resolveApproval(approvalId: string, approved: boolean): Promise<void>;
+    resolveApproval(approvalId: string, approved: boolean, scope?: ApprovalScope): Promise<void>;
+  };
+
+  approvals: {
+    list(sessionId?: string, workspace?: string): Promise<ApprovalRule[]>;
+    clear(input: { id?: string; scope?: 'session' | 'project'; subject?: string }): Promise<number>;
   };
 
   memory: {

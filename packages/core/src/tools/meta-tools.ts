@@ -103,6 +103,7 @@ export const createSkillTool: Tool = {
 
     await requireApproval(context, {
       action: 'skill',
+      key: `skill:${name.toLowerCase()}`,
       summary: `Create skill “${name}”`,
       detail: description,
       risk: 'low',
@@ -192,6 +193,7 @@ export const scheduleTaskTool: Tool = {
 
     await requireApproval(context, {
       action: 'schedule',
+      key: `schedule:${name.toLowerCase()}`,
       summary: `Schedule “${name}” (${cron}, ${timezone})`,
       detail: `Deliver to ${channel}${target ? ` (${target})` : ''} in ${mode} mode.`,
       risk: mode === 'build' ? 'high' : 'low',
@@ -244,6 +246,7 @@ export const cancelScheduleTool: Tool = {
     if (!schedule) throw new ToolError(`Schedule not found: ${id}`);
     await requireApproval(context, {
       action: 'schedule',
+      key: `schedule-cancel:${id}`,
       summary: `Cancel schedule “${schedule.name}”`,
       detail: schedule.cron,
       risk: 'low',
