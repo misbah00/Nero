@@ -3,6 +3,8 @@ import type {
   ApprovalRequest,
   ApprovalRule,
   ApprovalScope,
+  BrowserSettings,
+  BrowserStatus,
   CheckpointSummary,
   EngineStatus,
   GeneralSettingsPatch,
@@ -24,6 +26,8 @@ import type {
   StoredMessage,
   UndoResult,
   UserModel,
+  VisionSettings,
+  VisionStatus,
 } from '@nero/core';
 
 export const IPC = {
@@ -33,6 +37,9 @@ export const IPC = {
   setDefaultMode: 'nero:mode:set',
   updateGeneralSettings: 'nero:config:general',
   updateProviderSettings: 'nero:config:provider',
+  updateBrowserSettings: 'nero:config:browser',
+  updateVisionSettings: 'nero:config:vision',
+  checkBrowser: 'nero:browser:check',
   listProviderModels: 'nero:provider:models',
   mcpReload: 'nero:mcp:reload',
   mcpResources: 'nero:mcp:resources',
@@ -146,6 +153,9 @@ export interface NeroBridge {
   setDefaultMode(mode: Mode): Promise<Mode>;
   updateGeneralSettings(patch: GeneralSettingsPatch): Promise<void>;
   updateProviderSettings(id: string, settings: ProviderSettings): Promise<void>;
+  updateBrowserSettings(patch: Partial<BrowserSettings>): Promise<BrowserStatus>;
+  updateVisionSettings(patch: Partial<VisionSettings>): Promise<VisionStatus>;
+  checkBrowser(): Promise<BrowserStatus>;
   listProviderModels(id: string, overrides?: { baseUrl?: string; apiKey?: string }): Promise<string[]>;
   reloadMcp(): Promise<McpServerStatus[]>;
   mcpResources(server?: string): Promise<{ resources: McpResourceInfo[]; templates: McpResourceTemplateInfo[] }>;

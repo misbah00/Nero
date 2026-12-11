@@ -40,6 +40,20 @@ export function defaultConfig(): NeroConfig {
       ollama: { baseUrl: 'http://localhost:11434/v1', model: DEFAULT_MODELS.ollama },
       lmstudio: { baseUrl: 'http://localhost:1234/v1', model: DEFAULT_MODELS.lmstudio },
     },
+    browser: {
+      enabled: true,
+      headless: true,
+      viewportWidth: 1280,
+      viewportHeight: 800,
+      timeoutMs: 30_000,
+      maxTextChars: 12_000,
+      maxSessions: 8,
+    },
+    vision: {
+      enabled: true,
+      maxTokens: 1_024,
+      timeoutMs: 60_000,
+    },
     memory: {
       enabled: true,
       autoCapture: true,
@@ -83,6 +97,25 @@ const providerSchema = z.object({
 
 const modeSchema = z.enum(['build', 'plan']);
 
+export const browserSettingsSchema = z.object({
+  enabled: z.boolean(),
+  headless: z.boolean(),
+  executablePath: z.string().min(1).optional(),
+  viewportWidth: z.number().int().min(320).max(7_680),
+  viewportHeight: z.number().int().min(240).max(4_320),
+  timeoutMs: z.number().int().min(1_000).max(300_000),
+  maxTextChars: z.number().int().min(1_000).max(100_000),
+  maxSessions: z.number().int().min(1).max(64),
+});
+
+export const visionSettingsSchema = z.object({
+  enabled: z.boolean(),
+  provider: z.string().optional(),
+  model: z.string().optional(),
+  maxTokens: z.number().int().min(64).max(16_384),
+  timeoutMs: z.number().int().min(1_000).max(300_000),
+});
+
 const mcpServerSchema = z
   .object({
     enabled: z.boolean().optional(),
@@ -117,6 +150,8 @@ const configSchema = z.object({
   maxSteps: z.number().int().min(1).max(100),
   contextWindow: z.number().int().min(4096),
   providers: z.record(z.string(), providerSchema),
+  browser: browserSettingsSchema,
+  vision: visionSettingsSchema,
   memory: z.object({
     enabled: z.boolean(),
     autoCapture: z.boolean(),
@@ -308,6 +343,19 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   if (env.NERO_AUTO_MEMORY !== undefined) merged.memory.autoCapture = envBool(env, 'NERO_AUTO_MEMORY', true);
   if (env.NERO_SHOW_REASONING !== undefined) merged.ui.showReasoning = envBool(env, 'NERO_SHOW_REASONING', true);
   if (env.NERO_MCP_ENABLED !== undefined) merged.mcp.enabled = envBool(env, 'NERO_MCP_ENABLED', true);
+  if (env.NERO_BROWSER_ENABLED !== undefined) {
+    merged.browser.enabled = envBool(env, 'NERO_BROWSER_ENABLED', true);
+  }
+  if (env.NERO_BROWSER_HEADLESS !== undefined) {
+    merged.browser.headless = envBool(env, 'NERO_BROWSER_HEADLESS', true);
+  }
+  if (env.NERO_BROWSER_EXECUTABLE) merged.browser.executablePath = env.NERO_BROWSER_EXECUTABLE;
+  if (env.NERO_BROWSER_TIMEOUT_MS) merged.browser.timeoutMs = Number(env.NERO_BROWSER_TIMEOUT_MS);
+  if (env.NERO_VISION_ENABLED !== undefined) {
+    merged.vision.enabled = envBool(env, 'NERO_VISION_ENABLED', true);
+  }
+  if (env.NERO_VISION_PROVIDER) merged.vision.provider = env.NERO_VISION_PROVIDER;
+  if (env.NERO_VISION_MODEL) merged.vision.model = env.NERO_VISION_MODEL;
 
   if (env.TELEGRAM_BOT_TOKEN) {
     merged.gateway.telegram.token = env.TELEGRAM_BOT_TOKEN;
@@ -375,6 +423,25 @@ export function persistConfigPatch(paths: NeroPaths, patch: unknown): void {
   const next = deepMerge(existing, patch);
   fs.mkdirSync(path.dirname(paths.configFile), { recursive: true });
   fs.writeFileSync(paths.configFile, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+}
+
+/**
+ * Replace one top-level config section instead of merging it. Used when a UI
+ * clears optional values (for example browser.executablePath), because the
+ * deep merge deliberately ignores `undefined` patches.
+ */
+export function persistConfigSection(paths: NeroPaths, section: string, value: unknown): void {
+  let existing: Record<string, unknown> = {};
+  if (fs.existsSync(paths.configFile)) {
+    try {
+      existing = JSON.parse(fs.readFileSync(paths.configFile, 'utf8')) as Record<string, unknown>;
+    } catch {
+      existing = {};
+    }
+  }
+  existing[section] = value;
+  fs.mkdirSync(path.dirname(paths.configFile), { recursive: true });
+  fs.writeFileSync(paths.configFile, `${JSON.stringify(existing, null, 2)}\n`, { mode: 0o600 });
 }
 
 /** Persist MCP settings, replacing the server map so removals are durable. */

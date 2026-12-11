@@ -5,6 +5,8 @@ import type {
   ApprovalDecision,
   ApprovalHandler,
   ApprovalRule,
+  BrowserSettings,
+  BrowserStatus,
   CheckpointSummary,
   LLMProvider,
   McpPromptInfo,
@@ -26,11 +28,16 @@ import type {
   StoredMessage,
   UndoResult,
   UserModel,
+  VisionSettings,
+  VisionStatus,
 } from '../types.js';
 import {
+  browserSettingsSchema,
   loadConfig,
   persistConfigPatch,
+  persistConfigSection,
   redactConfig,
+  visionSettingsSchema,
   type LoadedConfig,
   LOCAL_PROVIDERS,
 } from '../config/index.js';
@@ -50,9 +57,12 @@ import { LearningService } from '../memory/learning.js';
 import { SkillsService, type ImportSkillsInput } from '../skills/skills-service.js';
 import { Agent, type RunCompletion } from '../agent/agent.js';
 import { ToolRegistry } from '../tools/index.js';
+import { createBrowserTools, createVisionTools } from '../tools/browser-tools.js';
 import { McpListResourcesTool, McpReadResourceTool, McpTool } from '../tools/mcp-tools.js';
 import { McpManager, type McpOAuthLoginRequest } from '../mcp/mcp-manager.js';
 import { McpAuthStore, type McpOAuthLogin } from '../mcp/mcp-auth.js';
+import { BrowserService } from '../browser/browser-service.js';
+import { VisionService } from '../vision/vision-service.js';
 import {
   createEmbeddingProvider,
   createProvider,
@@ -123,6 +133,8 @@ export interface EngineStatus {
   schedules: number;
   providers: ProviderInfo[];
   mcp: McpServerStatus[];
+  browser: BrowserStatus;
+  vision: VisionStatus;
   paths: NeroPaths;
 }
 
@@ -149,6 +161,8 @@ export class NeroEngine {
   readonly approvalRules: ApprovalRuleStore;
   readonly checkpoints: CheckpointService;
   readonly mcp: McpManager;
+  readonly browser: BrowserService;
+  readonly vision: VisionService;
 
   private readonly db: NeroDatabase;
   private readonly learning: LearningService;
@@ -156,6 +170,7 @@ export class NeroEngine {
   private readonly background = new Set<Promise<void>>();
   private readonly learningSessions = new Set<string>();
   private readonly mcpToolNames = new Set<string>();
+  private readonly browserToolNames = new Set<string>();
   private scheduleRunner?: ScheduleRunner;
   private closed = false;
 
@@ -174,6 +189,8 @@ export class NeroEngine {
     approvalRules: ApprovalRuleStore,
     checkpoints: CheckpointService,
     mcp: McpManager,
+    browser: BrowserService,
+    vision: VisionService,
   ) {
     this.config = config;
     this.paths = paths;
@@ -189,6 +206,8 @@ export class NeroEngine {
     this.approvalRules = approvalRules;
     this.checkpoints = checkpoints;
     this.mcp = mcp;
+    this.browser = browser;
+    this.vision = vision;
   }
 
   static async create(options: NeroEngineOptions = {}): Promise<NeroEngine> {
@@ -244,6 +263,13 @@ export class NeroEngine {
       clientName: 'nero',
       clientVersion: NERO_VERSION,
     });
+    const browser = new BrowserService({
+      config: loaded.config.browser,
+      workspace: loaded.paths.workspace,
+      screenshotDir: loaded.paths.screenshotsDir,
+      logger,
+    });
+    const vision = new VisionService({ config: loaded.config, logger });
 
     const engine = new NeroEngine(
       loaded.config,
@@ -260,9 +286,12 @@ export class NeroEngine {
       approvalRules,
       checkpoints,
       mcp,
+      browser,
+      vision,
     );
 
     engine.configureEmbeddings();
+    engine.syncBrowserTools();
     mcp.onToolsChanged = (descriptors) => engine.syncMcpTools(descriptors);
     try {
       await skills.refresh();
@@ -398,6 +427,47 @@ export class NeroEngine {
     this.configureEmbeddings();
   }
 
+  /** Persist browser settings and add/remove browser tools immediately. */
+  updateBrowserSettings(patch: Partial<BrowserSettings>): BrowserStatus {
+    let parsed: BrowserSettings;
+    try {
+      parsed = browserSettingsSchema.parse({ ...this.config.browser, ...patch });
+    } catch (error) {
+      throw new Error(
+        `Invalid browser settings: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    Object.assign(this.config.browser, parsed);
+    persistConfigSection(this.paths, 'browser', { ...this.config.browser });
+    this.syncBrowserTools();
+    if (!parsed.enabled) void this.browser.close();
+    return this.browser.status();
+  }
+
+  /** Persist vision settings and add/remove the view_image tool immediately. */
+  updateVisionSettings(patch: Partial<VisionSettings>): VisionStatus {
+    let parsed: VisionSettings;
+    try {
+      parsed = visionSettingsSchema.parse({ ...this.config.vision, ...patch });
+    } catch (error) {
+      throw new Error(`Invalid vision settings: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    Object.assign(this.config.vision, parsed);
+    persistConfigSection(this.paths, 'vision', { ...this.config.vision });
+    this.syncBrowserTools();
+    return {
+      enabled: parsed.enabled,
+      provider: this.vision.providerInfo()?.provider,
+      model: this.vision.providerInfo()?.model,
+    };
+  }
+
+  /** Launch Chromium once to verify that the configured browser works. */
+  async checkBrowser(): Promise<BrowserStatus> {
+    await this.browser.probe();
+    return this.browser.status();
+  }
+
   /**
    * Fetch the live model list for a provider (e.g. 9Router combos/models from
    * GET /v1/models). Pass baseUrl/apiKey overrides to probe unsaved GUI drafts.
@@ -454,6 +524,7 @@ export class NeroEngine {
 
   deleteSession(sessionId: string): void {
     void this.checkpoints.clearSession(sessionId);
+    void this.browser.closeSession(sessionId);
     this.sessions.delete(sessionId);
   }
 
@@ -541,6 +612,20 @@ export class NeroEngine {
     }
   }
 
+  /** Add or remove browser/vision tools after settings change. */
+  private syncBrowserTools(): void {
+    for (const name of this.browserToolNames) this.tools.remove(name);
+    this.browserToolNames.clear();
+    const active = [
+      ...(this.config.browser.enabled ? createBrowserTools() : []),
+      ...(this.config.vision.enabled ? createVisionTools() : []),
+    ];
+    for (const tool of active) {
+      this.tools.set(tool);
+      this.browserToolNames.add(tool.definition.name);
+    }
+  }
+
   async *chat(input: string, options: ChatOptions = {}): AsyncGenerator<AgentEvent> {
     if (this.closed) {
       yield { type: 'error', message: 'Nero engine is closed.' };
@@ -613,6 +698,9 @@ export class NeroEngine {
         onRunComplete: (completion) => this.handleRunComplete(completion),
         checkpoint: (absolutePath) => this.checkpoints.capture(sessionId, runId, absolutePath, workspace),
         mcpInstructions: () => this.mcp.instructions(),
+        browser: this.config.browser.enabled ? this.browser : undefined,
+        vision: this.config.vision.enabled ? this.vision : undefined,
+        screenshotDir: this.paths.screenshotsDir,
       },
       session,
       provider,
@@ -905,6 +993,7 @@ export class NeroEngine {
   // ── Status / lifecycle ─────────────────────────────────────────────────
 
   getStatus(): EngineStatus {
+    const visionInfo = this.vision.providerInfo();
     return {
       version: NERO_VERSION,
       home: this.paths.home,
@@ -917,6 +1006,12 @@ export class NeroEngine {
       schedules: this.schedulesStore.list().length,
       providers: this.listProviders(),
       mcp: this.mcp.statuses(),
+      browser: this.browser.status(),
+      vision: {
+        enabled: this.config.vision.enabled,
+        provider: visionInfo?.provider,
+        model: visionInfo?.model,
+      },
       paths: this.paths,
     };
   }
@@ -931,6 +1026,7 @@ export class NeroEngine {
     this.stopScheduler();
     await this.flush();
     await this.mcp.close();
+    await this.browser.close();
     this.db.close();
   }
 }

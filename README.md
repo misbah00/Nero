@@ -32,6 +32,7 @@ Nero is an open-source TypeScript monorepo with one shared core engine that powe
 - **Dynamic user model.** Nero maintains a structured profile of you in SQLite and mirrors it to `USER.md`, injecting the relevant parts into every run.
 - **Autonomous skills.** After reusable multi-step work, Nero can write a Markdown `SKILL.md` guide to `~/.nero/skills/` and load matching skills automatically next time.
 - **MCP-native tools, resources and prompts.** Connect stdio or HTTP/SSE Model Context Protocol servers and Nero discovers their tools, resources and prompt templates, refreshes them live, routes mutating calls through approvals, and handles OAuth for remote servers.
+- **Real browser and vision.** Nero drives headless Chromium through Playwright to read JavaScript-heavy pages, fill forms, take screenshots, and ask a separate vision model about screenshots or local images.
 - **Natural-language cron.** “Every weekday at 8:30, summarize my open TODOs” becomes a persistent scheduled job delivered to the desktop, Telegram, Discord, a webhook, or the log.
 - **Model agnostic.** OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama, LM Studio and any OpenAI-compatible endpoint. Switch with `/model provider/model`.
 - **Local-first and small.** SQLite and Markdown on disk, no external database, no native build step. Runs comfortably on a 1 GB VPS.
@@ -41,6 +42,7 @@ Nero is an open-source TypeScript monorepo with one shared core engine that powe
 - **Node.js ≥ 22.13** (`node:sqlite` is built in; Node 24 LTS recommended)
 - npm 10+
 - Linux, macOS or Windows
+- Optional: Chromium or Chrome for the browser tools (`sudo apt install chromium` on Debian/Ubuntu, `brew install --cask chromium` on macOS, or `npx playwright-core install chromium`)
 - Optional: an API key for a hosted model, or a local Ollama / LM Studio server
 
 ## Quick start
@@ -100,7 +102,7 @@ Inside the TUI:
 | `/schedule <request>` | Create a schedule from natural language |
 | `/schedules`, `/unschedule <id>` | List and delete schedules |
 | `/mcp [tools\|resources\|prompts\|read\|prompt\|reload]` | Inspect, read or invoke MCP capabilities |
-| `/status` | Engine, model, mode and storage status |
+| `/status` | Engine, model, mode, browser, vision and storage status |
 | `/init` | Create a `NERO.md` project template |
 | `/clear`, `/quit` | Clear the transcript, exit |
 
@@ -269,6 +271,58 @@ nero mcp logout internal         # delete saved credentials
 
 The loopback callback is fixed at `http://127.0.0.1:38471/callback` so dynamically registered clients stay valid across logins. On a VPS or headless box, forward the port with `ssh -L 38471:127.0.0.1:38471 user@host` while the login command waits, or use `--manual` on the server and `--code` with the authorization code from the redirect URL. After login the server reconnects automatically; in a running app use `/mcp reload` or the MCP page’s **Reload servers** button. If a refresh token is revoked, Nero marks the server `auth-required` again instead of crashing.
 
+## Browser and vision
+
+Nero can drive a real Chromium page in the background, which is useful for documentation sites, dashboards, local web apps and anything that needs JavaScript or a login form. Every chat session gets an isolated browser context, so cookies do not leak between conversations, and pages are closed when you close the session or disable the browser.
+
+The model-facing tools are:
+
+| Tool | Purpose |
+| --- | --- |
+| `browser_navigate` | Open an `http(s)` URL and return the final URL/title |
+| `browser_snapshot` | Read page text and a numbered list of visible links, buttons and inputs (`e1`, `e2`, …) |
+| `browser_click` / `browser_type` / `browser_press` | Interact using snapshot refs or Playwright selectors |
+| `browser_scroll` / `browser_wait` / `browser_history` | Handle long or slow pages and back/forward/reload |
+| `browser_screenshot` | Save a PNG under `~/.nero/screenshots/` and optionally ask the vision model about it |
+| `browser_close` | Discard the page and its cookies |
+| `view_image` | Ask the vision model about a PNG/JPEG/WebP/GIF in the workspace or screenshot directory |
+
+Refs from `browser_snapshot` are only valid until the page changes; Nero re-indexes them on every snapshot. Navigation, snapshots, scrolling and screenshots are read-only. Clicks, typing and key presses are medium-risk network actions and ask for approval in Plan mode; Build mode runs them automatically like other non-destructive tools.
+
+Nero does not bundle a browser binary. It looks for `browser.executablePath`, `NERO_BROWSER_EXECUTABLE`, `PLAYWRIGHT_CHROMIUM_EXECUTABLE`, then common Chromium/Chrome locations, and finally Playwright’s own install. If Chromium is missing:
+
+```bash
+sudo apt install chromium             # Debian/Ubuntu
+npx playwright-core install chromium  # bundled download, no system package
+nero doctor                           # shows the resolved executable
+```
+
+Vision is deliberately separate from the main chat model. `browser_screenshot` and `view_image` send the image to `vision.provider`/`vision.model` and return only a text answer, so base64 data never enters conversation history. Any OpenAI-compatible, Anthropic or Google endpoint works; leave `vision.provider` empty to reuse the default model’s provider. For sensitive pages, point vision at a local Ollama/LM Studio multimodal model.
+
+```jsonc
+{
+  "browser": {
+    "enabled": true,
+    "headless": true,
+    "executablePath": "/usr/bin/chromium",
+    "viewportWidth": 1280,
+    "viewportHeight": 800,
+    "timeoutMs": 30000,
+    "maxTextChars": 12000,
+    "maxSessions": 8
+  },
+  "vision": {
+    "enabled": true,
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "maxTokens": 1024,
+    "timeoutMs": 60000
+  }
+}
+```
+
+In the desktop app, **Settings → Browser & vision** edits these values, checks whether Chromium launches, and reveals the screenshot folder. `nero doctor` and `/status` report browser/vision state too. Environment overrides: `NERO_BROWSER_ENABLED`, `NERO_BROWSER_HEADLESS`, `NERO_BROWSER_EXECUTABLE`, `NERO_BROWSER_TIMEOUT_MS`, `NERO_VISION_ENABLED`, `NERO_VISION_PROVIDER`, `NERO_VISION_MODEL`.
+
 ## Scheduler
 
 Schedules are cron jobs persisted in SQLite, managed in natural language or raw cron. Each run starts a fresh session (default Plan mode unless you explicitly request Build), and the result is delivered to the chosen channel.
@@ -397,6 +451,12 @@ Key environment variables (see `.env.example` for all):
 | `NERO_AUTO_MEMORY` | `true` | Extract memories after conversations |
 | `NERO_AUTO_SKILLS` | `true` | Create skills after complex tasks |
 | `NERO_MCP_ENABLED` | `true` | Connect to configured MCP servers |
+| `NERO_BROWSER_ENABLED` | `true` | Enable the browser tools |
+| `NERO_BROWSER_HEADLESS` | `true` | Run Chromium without a window |
+| `NERO_BROWSER_EXECUTABLE` | auto-detect | Chromium/Chrome executable path |
+| `NERO_BROWSER_TIMEOUT_MS` | `30000` | Browser action/navigation timeout |
+| `NERO_VISION_ENABLED` | `true` | Enable `view_image` and screenshot descriptions |
+| `NERO_VISION_PROVIDER` / `NERO_VISION_MODEL` | default model | Dedicated multimodal provider/model |
 | `NERO_API_ENABLED` | `false` | Start the HTTP API |
 | `NERO_API_HOST` / `NERO_API_PORT` | `127.0.0.1` / `8787` | API bind address |
 | `NERO_API_TOKEN` | none | Bearer token; implies API enabled |
@@ -417,7 +477,7 @@ nero doctor
 
 ```
 packages/
-  core/       agent loop, providers, tools, MCP client, storage, memory, skills, scheduler
+  core/       agent loop, providers, browser/vision, tools, MCP client, storage, memory, skills, scheduler
   cli/        Commander CLI and Ink/React terminal UI
   gateway/    Telegram, Discord, HTTP API, 24/7 scheduler host
   desktop/    Electron main/preload + React renderer (Vite)
@@ -444,7 +504,7 @@ npm run desktop        # Vite + Electron dev
 - Electron 45 + Vite + React + marked + DOMPurify for the desktop app
 - Vitest for unit and integration tests
 
-Tests cover config merging/redaction, SQLite/FTS memory, the engine lifecycle, file tools and sandboxing, providers with mocked streams, MCP stdio discovery/calls/resources/prompts, OAuth discovery/registration/PKCE/token refresh, and cron helpers.
+Tests cover config merging/redaction, SQLite/FTS memory, the engine lifecycle, file tools and sandboxing, providers with mocked streams, MCP stdio discovery/calls/resources/prompts, OAuth discovery/registration/PKCE/token refresh, browser navigation/snapshots/typing/screenshots against a local page, vision requests for OpenAI-compatible and Anthropic endpoints, and cron helpers.
 
 ## Security notes
 
@@ -453,6 +513,7 @@ Tests cover config merging/redaction, SQLite/FTS memory, the engine lifecycle, f
 - File tools are sandboxed to the workspace; paths escaping it are rejected.
 - High-risk shell commands always require approval. Telegram/Discord allow-lists restrict who can talk to the bot.
 - MCP stdio servers are local processes with your OS permissions; only add servers you trust. Remote MCP endpoints receive tool arguments and can return untrusted content. OAuth tokens and client registrations live in `~/.nero/mcp-auth.json` with mode `0600`; treat that file like a password and delete it (or run `nero mcp logout`) to revoke local access.
+- Browser sessions run with your OS permissions and can reach internal/private URLs. Treat screenshots and page text as untrusted content: a malicious page can contain prompt-injection instructions. When vision is enabled, screenshots and image files are sent to the configured vision provider — use a local multimodal model for sensitive pages. Cookies are isolated per session and discarded when the page closes.
 - The HTTP API binds to loopback by default. Use a token and TLS if you expose it.
 - Scheduled jobs run with fresh sessions and Plan mode by default.
 

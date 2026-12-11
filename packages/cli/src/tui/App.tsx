@@ -827,6 +827,8 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             `Workspace: ${status.workspace}`,
             `Sessions: ${status.sessions} · memories: ${status.memories} · skills: ${status.skills} · schedules: ${status.schedules}`,
             `MCP: ${status.mcp.filter((server) => server.state === 'ready').length}/${status.mcp.length} server(s) ready`,
+            `Browser: ${status.browser.enabled ? (status.browser.running ? `running · ${status.browser.sessions} page(s)` : 'ready (not launched)') : 'disabled'}`,
+            `Vision: ${status.vision.enabled ? (status.vision.provider ? `${status.vision.provider}/${status.vision.model ?? 'default'}` : 'enabled · no provider') : 'disabled'}`,
             `Providers: ${status.providers.filter((provider) => provider.configured).map((provider) => provider.id).join(', ') || 'none configured'}`,
           ].join('\n'),
         });

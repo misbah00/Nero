@@ -27,6 +27,11 @@ describe('NeroEngine', () => {
       expect(status.home).toBe(path.resolve(home));
       expect(status.workspace).toBe(path.resolve(workspace));
       expect(status.version).toBe('0.1.0');
+      expect(status.browser.enabled).toBe(true);
+      expect(status.browser.running).toBe(false);
+      expect(status.vision.enabled).toBe(true);
+      expect(engine.tools.has('browser_navigate')).toBe(true);
+      expect(engine.tools.has('view_image')).toBe(true);
 
       const session = engine.createSession({ title: 'Smoke', mode: 'plan' });
       expect(engine.getSession(session.id)?.mode).toBe('plan');
@@ -75,6 +80,34 @@ describe('NeroEngine', () => {
       const redacted = engine.getRedactedConfig();
       expect(redacted.defaultModel).toBe('openai/gpt-4o-mini');
       expect(redacted.providers.ollama?.baseUrl).toBe('http://localhost:11434/v1');
+
+      expect(engine.updateBrowserSettings({ enabled: false }).enabled).toBe(false);
+      expect(engine.tools.has('browser_navigate')).toBe(false);
+      expect(engine.updateBrowserSettings({ enabled: true }).enabled).toBe(true);
+      expect(engine.tools.has('browser_navigate')).toBe(true);
+      expect(engine.updateVisionSettings({ enabled: false }).enabled).toBe(false);
+      expect(engine.tools.has('view_image')).toBe(false);
+      expect(engine.updateVisionSettings({ enabled: true }).enabled).toBe(true);
+      expect(engine.tools.has('view_image')).toBe(true);
+
+      engine.updateBrowserSettings({ executablePath: '/usr/bin/chromium' });
+      engine.updateVisionSettings({ provider: 'ollama', model: 'llava' });
+      const configFile = path.join(home, 'config.json');
+      let persisted = JSON.parse(readFileSync(configFile, 'utf8')) as {
+        browser: Record<string, unknown>;
+        vision: Record<string, unknown>;
+      };
+      expect(persisted.browser.executablePath).toBe('/usr/bin/chromium');
+      expect(persisted.vision.provider).toBe('ollama');
+      engine.updateBrowserSettings({ executablePath: undefined });
+      engine.updateVisionSettings({ provider: undefined, model: undefined });
+      persisted = JSON.parse(readFileSync(configFile, 'utf8')) as {
+        browser: Record<string, unknown>;
+        vision: Record<string, unknown>;
+      };
+      expect(persisted.browser).not.toHaveProperty('executablePath');
+      expect(persisted.vision).not.toHaveProperty('provider');
+      expect(persisted.vision).not.toHaveProperty('model');
     } finally {
       await engine.dispose();
     }

@@ -18,6 +18,8 @@ import type { SkillsService } from '../skills/skills-service.js';
 import type { Logger } from '../util/logger.js';
 import type { ScheduleToolApi, ToolContext } from '../tools/types.js';
 import type { ToolRegistry } from '../tools/index.js';
+import type { BrowserService } from '../browser/browser-service.js';
+import type { VisionService } from '../vision/vision-service.js';
 import { buildSystemPrompt } from './prompts.js';
 import { readProjectInstructions } from './context.js';
 import { estimateTokens, titleFromPrompt, truncate } from '../util/text.js';
@@ -47,6 +49,11 @@ export interface AgentDependencies {
   checkpoint?: (absolutePath: string) => Promise<void>;
   /** Instructions advertised by connected MCP servers. */
   mcpInstructions?: () => string;
+  /** Session-aware browser, when enabled. */
+  browser?: BrowserService;
+  /** Vision model used by browser screenshots and view_image. */
+  vision?: VisionService;
+  screenshotDir?: string;
 }
 
 export interface AgentOptions {
@@ -429,6 +436,9 @@ export class Agent {
               userModel: this.deps.userModel,
               skills: this.deps.skills,
               schedules: this.deps.schedules,
+              browser: this.deps.browser,
+              vision: this.deps.vision,
+              screenshotDir: this.deps.screenshotDir,
               logger,
             };
             try {

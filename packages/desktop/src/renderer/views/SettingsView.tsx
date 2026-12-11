@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import type {
   ApprovalRule,
+  BrowserSettings,
+  BrowserStatus,
   EngineStatus,
   GeneralSettingsPatch,
   Mode,
   NeroConfig,
   ProviderInfo,
   ProviderSettings,
+  VisionSettings,
+  VisionStatus,
 } from '@nero/core';
 
 interface ProviderDraft {
@@ -36,6 +40,9 @@ export function SettingsView(props: {
   onReveal: (target: string) => void;
   onUpdateGeneral: (patch: GeneralSettingsPatch) => Promise<void>;
   onUpdateProvider: (id: string, settings: ProviderSettings) => Promise<void>;
+  onUpdateBrowser: (patch: Partial<BrowserSettings>) => Promise<BrowserStatus>;
+  onUpdateVision: (patch: Partial<VisionSettings>) => Promise<VisionStatus>;
+  onCheckBrowser: () => Promise<BrowserStatus>;
   onFetchModels: (id: string, overrides: { baseUrl?: string; apiKey?: string }) => Promise<string[]>;
   onReloadMcp: () => Promise<void>;
 }): React.ReactElement {
@@ -93,6 +100,24 @@ export function SettingsView(props: {
     skillsEnabled: props.config?.skills.enabled,
     skillsAutoCreate: props.config?.skills.autoCreate,
     skillsMaxInjected: props.config?.skills.maxInjected ?? 2,
+  }));
+
+  const [browserDraft, setBrowserDraft] = useState<BrowserSettings>(() => ({
+    enabled: props.config?.browser.enabled ?? true,
+    headless: props.config?.browser.headless ?? true,
+    executablePath: props.config?.browser.executablePath,
+    viewportWidth: props.config?.browser.viewportWidth ?? 1280,
+    viewportHeight: props.config?.browser.viewportHeight ?? 800,
+    timeoutMs: props.config?.browser.timeoutMs ?? 30_000,
+    maxTextChars: props.config?.browser.maxTextChars ?? 12_000,
+    maxSessions: props.config?.browser.maxSessions ?? 8,
+  }));
+  const [visionDraft, setVisionDraft] = useState<VisionSettings>(() => ({
+    enabled: props.config?.vision.enabled ?? true,
+    provider: props.config?.vision.provider,
+    model: props.config?.vision.model,
+    maxTokens: props.config?.vision.maxTokens ?? 1_024,
+    timeoutMs: props.config?.vision.timeoutMs ?? 60_000,
   }));
 
   const updateDraft = (id: string, patch: Partial<ProviderDraft>) => {
@@ -159,6 +184,61 @@ export function SettingsView(props: {
         skillsMaxInjected: general.skillsMaxInjected,
       });
       setNotice('Settings saved.');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const saveBrowser = async () => {
+    setBusyId('__browser__');
+    try {
+      const status = await props.onUpdateBrowser({
+        ...browserDraft,
+        executablePath: browserDraft.executablePath?.trim() || undefined,
+      });
+      setNotice(
+        status.enabled
+          ? 'Browser settings saved. Ask Nero to open a page whenever you need it.'
+          : 'Browser disabled. Browser tools were removed.',
+      );
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const checkBrowser = async () => {
+    setBusyId('__browser-check__');
+    try {
+      const status = await props.onCheckBrowser();
+      setNotice(
+        status.executable
+          ? `Chromium launched: ${status.executable}`
+          : 'Chromium launched with Playwright’s bundled executable.',
+      );
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const saveVision = async () => {
+    setBusyId('__vision__');
+    try {
+      const status = await props.onUpdateVision({
+        ...visionDraft,
+        provider: visionDraft.provider?.trim() || undefined,
+        model: visionDraft.model?.trim() || undefined,
+      });
+      setNotice(
+        status.enabled
+          ? `Vision saved${status.provider ? `: ${status.provider}/${status.model ?? 'default'}` : ' (no provider configured)'}.`
+          : 'Vision disabled. The view_image tool was removed.',
+      );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     } finally {
@@ -264,6 +344,206 @@ export function SettingsView(props: {
         <div className="form-row end">
           <button className="button small" disabled={busyId === '__general__'} onClick={() => void saveGeneral()}>
             {busyId === '__general__' ? 'Saving…' : 'Save engine settings'}
+          </button>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-title">Browser &amp; vision</div>
+        <p className="card-note">
+          Nero drives a local Chromium through Playwright for pages that need JavaScript, clicks or screenshots. Screenshots
+          and images are read by a separate vision model and never enter the regular chat history. Clicks, typing and key
+          presses ask for approval in Plan mode.
+        </p>
+        <div className="kv-grid">
+          <div>
+            <span className="kv-label">Browser</span>
+            <span>
+              {props.status.browser.enabled
+                ? props.status.browser.running
+                  ? `running · ${props.status.browser.sessions} page${props.status.browser.sessions === 1 ? '' : 's'}`
+                  : 'enabled · not launched'
+                : 'disabled'}
+            </span>
+          </div>
+          <div>
+            <span className="kv-label">Executable</span>
+            <span>{props.status.browser.executable ?? 'auto-detect'}</span>
+          </div>
+          <div>
+            <span className="kv-label">Vision</span>
+            <span>
+              {props.status.vision.enabled
+                ? props.status.vision.provider
+                  ? `${props.status.vision.provider}/${props.status.vision.model ?? 'default'}`
+                  : 'enabled · no provider'
+                : 'disabled'}
+            </span>
+          </div>
+          <div>
+            <span className="kv-label">Screenshots</span>
+            <span>
+              <code>{props.status.paths.screenshotsDir}</code>{' '}
+              <button className="button small ghost" onClick={() => props.onReveal(props.status.paths.screenshotsDir)}>
+                Reveal
+              </button>
+            </span>
+          </div>
+        </div>
+
+        <div className="form-grid" style={{ marginTop: 16 }}>
+          <label>
+            Browser
+            <select
+              value={String(browserDraft.enabled)}
+              onChange={(e) => setBrowserDraft((value) => ({ ...value, enabled: e.target.value === 'true' }))}
+            >
+              <option value="true">Enabled</option>
+              <option value="false">Disabled</option>
+            </select>
+          </label>
+          <label>
+            Run mode
+            <select
+              value={String(browserDraft.headless)}
+              onChange={(e) => setBrowserDraft((value) => ({ ...value, headless: e.target.value === 'true' }))}
+            >
+              <option value="true">Headless</option>
+              <option value="false">Visible window (desktop only)</option>
+            </select>
+          </label>
+          <label>
+            Chromium executable (blank = auto-detect)
+            <input
+              value={browserDraft.executablePath ?? ''}
+              onChange={(e) => setBrowserDraft((value) => ({ ...value, executablePath: e.target.value }))}
+              placeholder="/usr/bin/chromium"
+            />
+          </label>
+          <label>
+            Viewport width × height
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                type="number"
+                min={320}
+                max={7680}
+                value={browserDraft.viewportWidth}
+                onChange={(e) =>
+                  setBrowserDraft((value) => ({ ...value, viewportWidth: Number(e.target.value) }))
+                }
+              />
+              <input
+                type="number"
+                min={240}
+                max={4320}
+                value={browserDraft.viewportHeight}
+                onChange={(e) =>
+                  setBrowserDraft((value) => ({ ...value, viewportHeight: Number(e.target.value) }))
+                }
+              />
+            </div>
+          </label>
+          <label>
+            Action timeout (ms)
+            <input
+              type="number"
+              min={1000}
+              max={300000}
+              step={1000}
+              value={browserDraft.timeoutMs}
+              onChange={(e) => setBrowserDraft((value) => ({ ...value, timeoutMs: Number(e.target.value) }))}
+            />
+          </label>
+          <label>
+            Max page text characters
+            <input
+              type="number"
+              min={1000}
+              max={100000}
+              step={1000}
+              value={browserDraft.maxTextChars}
+              onChange={(e) => setBrowserDraft((value) => ({ ...value, maxTextChars: Number(e.target.value) }))}
+            />
+          </label>
+          <label>
+            Max open browser sessions
+            <input
+              type="number"
+              min={1}
+              max={64}
+              value={browserDraft.maxSessions}
+              onChange={(e) => setBrowserDraft((value) => ({ ...value, maxSessions: Number(e.target.value) }))}
+            />
+          </label>
+          <label>
+            Vision
+            <select
+              value={String(visionDraft.enabled)}
+              onChange={(e) => setVisionDraft((value) => ({ ...value, enabled: e.target.value === 'true' }))}
+            >
+              <option value="true">Enabled</option>
+              <option value="false">Disabled</option>
+            </select>
+          </label>
+          <label>
+            Vision provider (blank = default model provider)
+            <select
+              value={visionDraft.provider ?? ''}
+              onChange={(e) =>
+                setVisionDraft((value) => ({ ...value, provider: e.target.value || undefined }))
+              }
+            >
+              <option value="">Same as default model</option>
+              {props.status.providers.map((provider) => (
+                <option key={provider.id} value={provider.id}>
+                  {provider.label} ({provider.id})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Vision model (blank = provider default)
+            <input
+              value={visionDraft.model ?? ''}
+              onChange={(e) => setVisionDraft((value) => ({ ...value, model: e.target.value }))}
+              placeholder="gpt-4o-mini"
+            />
+          </label>
+          <label>
+            Vision max output tokens
+            <input
+              type="number"
+              min={64}
+              max={16384}
+              value={visionDraft.maxTokens}
+              onChange={(e) => setVisionDraft((value) => ({ ...value, maxTokens: Number(e.target.value) }))}
+            />
+          </label>
+          <label>
+            Vision timeout (ms)
+            <input
+              type="number"
+              min={1000}
+              max={300000}
+              step={1000}
+              value={visionDraft.timeoutMs}
+              onChange={(e) => setVisionDraft((value) => ({ ...value, timeoutMs: Number(e.target.value) }))}
+            />
+          </label>
+        </div>
+        <div className="form-row end">
+          <button
+            className="button small ghost"
+            disabled={busyId === '__browser-check__'}
+            onClick={() => void checkBrowser()}
+          >
+            {busyId === '__browser-check__' ? 'Launching…' : 'Test Chromium launch'}
+          </button>
+          <button className="button small" disabled={busyId === '__browser__'} onClick={() => void saveBrowser()}>
+            {busyId === '__browser__' ? 'Saving…' : 'Save browser settings'}
+          </button>
+          <button className="button small" disabled={busyId === '__vision__'} onClick={() => void saveVision()}>
+            {busyId === '__vision__' ? 'Saving…' : 'Save vision settings'}
           </button>
         </div>
       </section>

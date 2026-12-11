@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Command } from 'commander';
 import pc from 'picocolors';
-import { NeroDatabase } from '@nero/core';
+import { NeroDatabase, findBrowserExecutable } from '@nero/core';
 import { withEngine } from './context.js';
 
 type CheckStatus = 'ok' | 'warn' | 'fail';
@@ -123,6 +123,42 @@ export function registerDoctor(program: Command): void {
           name: 'Schedules',
           status: config.scheduler.enabled ? 'ok' : 'warn',
           detail: `${schedulesStore.list().length} configured${config.scheduler.enabled ? '' : ' · scheduler disabled'}`,
+        });
+
+        if (!config.browser.enabled) {
+          checks.push({ name: 'Browser', status: 'warn', detail: 'disabled' });
+        } else {
+          try {
+            const executable = findBrowserExecutable(config.browser.executablePath);
+            checks.push({
+              name: 'Browser',
+              status: executable ? 'ok' : 'warn',
+              detail:
+                executable ??
+                'Chromium not found · install chromium or run `npx playwright install chromium`',
+            });
+          } catch (error) {
+            checks.push({
+              name: 'Browser',
+              status: 'warn',
+              detail: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+        const vision = engine.getStatus().vision;
+        const visionProvider = vision.provider
+          ? engine.listProviders().find((provider) => provider.id === vision.provider)
+          : undefined;
+        checks.push({
+          name: 'Vision',
+          status: vision.enabled && visionProvider?.configured ? 'ok' : 'warn',
+          detail: !vision.enabled
+            ? 'disabled'
+            : !vision.provider
+              ? 'enabled but no vision provider configured'
+              : !visionProvider?.configured
+                ? `${vision.provider}/${vision.model ?? 'default'} · provider not configured (API key/base URL)`
+                : `${vision.provider}/${vision.model ?? 'default'}`,
         });
 
         const gateway = config.gateway;

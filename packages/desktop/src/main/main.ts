@@ -17,11 +17,13 @@ import {
   type ApprovalDecision,
   type ApprovalRequest,
   type ApprovalScope,
+  type BrowserSettings,
   type GeneralSettingsPatch,
   type Mode,
   type ProviderSettings,
   type Schedule,
   type ScheduleNotifier,
+  type VisionSettings,
 } from '@nero/core';
 import { IPC } from '../shared/ipc';
 import type {
@@ -182,6 +184,13 @@ function registerIpc(): void {
   ipcMain.handle(IPC.updateProviderSettings, (_event, id: string, settings: ProviderSettings) => {
     ensureEngine().updateProviderSettings(id, settings);
   });
+  ipcMain.handle(IPC.updateBrowserSettings, (_event, patch: Partial<BrowserSettings>) =>
+    ensureEngine().updateBrowserSettings(patch),
+  );
+  ipcMain.handle(IPC.updateVisionSettings, (_event, patch: Partial<VisionSettings>) =>
+    ensureEngine().updateVisionSettings(patch),
+  );
+  ipcMain.handle(IPC.checkBrowser, () => ensureEngine().checkBrowser());
   ipcMain.handle(
     IPC.listProviderModels,
     (_event, id: string, overrides?: { baseUrl?: string; apiKey?: string }) => {

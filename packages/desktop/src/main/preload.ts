@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ApprovalScope, GeneralSettingsPatch, Mode, ProviderSettings } from '@nero/core';
+import type {
+  ApprovalScope,
+  BrowserSettings,
+  GeneralSettingsPatch,
+  Mode,
+  ProviderSettings,
+  VisionSettings,
+} from '@nero/core';
 import { IPC } from '../shared/ipc';
 import type {
   ApprovalEnvelope,
@@ -20,6 +27,11 @@ const bridge: NeroBridge = {
     ipcRenderer.invoke(IPC.updateGeneralSettings, patch),
   updateProviderSettings: (id: string, settings: ProviderSettings) =>
     ipcRenderer.invoke(IPC.updateProviderSettings, id, settings),
+  updateBrowserSettings: (patch: Partial<BrowserSettings>) =>
+    ipcRenderer.invoke(IPC.updateBrowserSettings, patch),
+  updateVisionSettings: (patch: Partial<VisionSettings>) =>
+    ipcRenderer.invoke(IPC.updateVisionSettings, patch),
+  checkBrowser: () => ipcRenderer.invoke(IPC.checkBrowser),
   listProviderModels: (id: string, overrides?: { baseUrl?: string; apiKey?: string }) =>
     ipcRenderer.invoke(IPC.listProviderModels, id, overrides),
   reloadMcp: () => ipcRenderer.invoke(IPC.mcpReload),

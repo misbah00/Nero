@@ -10,6 +10,7 @@ export * from './fs-tools.js';
 export * from './shell-tools.js';
 export * from './meta-tools.js';
 export * from './mcp-tools.js';
+export * from './browser-tools.js';
 export * from './args.js';
 
 export class ToolRegistry {

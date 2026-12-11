@@ -826,6 +826,24 @@ export function App(): React.ReactElement {
                 await refreshStatus();
                 toast(`Provider ${id} saved.`);
               }}
+              onUpdateBrowser={async (patch) => {
+                const next = await window.nero.updateBrowserSettings(patch);
+                await refreshStatus();
+                toast('Browser settings saved.');
+                return next;
+              }}
+              onUpdateVision={async (patch) => {
+                const next = await window.nero.updateVisionSettings(patch);
+                await refreshStatus();
+                toast('Vision settings saved.');
+                return next;
+              }}
+              onCheckBrowser={async () => {
+                const next = await window.nero.checkBrowser();
+                await refreshStatus();
+                toast('Chromium launched.');
+                return next;
+              }}
               onFetchModels={async (id, overrides) => {
                 return window.nero.listProviderModels(id, overrides);
               }}

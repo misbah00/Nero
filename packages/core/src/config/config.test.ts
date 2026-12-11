@@ -25,6 +25,11 @@ describe('config', () => {
     expect(config.skills.autoCreate).toBe(true);
     expect(config.scheduler.timezone).toBe('UTC');
     expect(config.gateway.api.port).toBe(8787);
+    expect(config.browser.enabled).toBe(true);
+    expect(config.browser.headless).toBe(true);
+    expect(config.browser.viewportWidth).toBe(1280);
+    expect(config.vision.enabled).toBe(true);
+    expect(config.vision.maxTokens).toBe(1_024);
   });
 
   it('merges env overrides and creates the default config file', () => {
@@ -42,12 +47,22 @@ describe('config', () => {
         TELEGRAM_ALLOWED_CHATS: '1,2',
         NERO_API_TOKEN: 'secret-token',
         NERO_LOG_LEVEL: 'debug',
+        NERO_BROWSER_HEADLESS: 'false',
+        NERO_BROWSER_EXECUTABLE: '/usr/bin/chromium',
+        NERO_BROWSER_TIMEOUT_MS: '45000',
+        NERO_VISION_PROVIDER: 'ollama',
+        NERO_VISION_MODEL: 'llava',
       } as NodeJS.ProcessEnv,
     });
 
     expect(loaded.config.defaultModel).toBe('anthropic/claude-sonnet-4-5');
     expect(loaded.config.mode).toBe('plan');
     expect(loaded.config.scheduler.timezone).toBe('Europe/Berlin');
+    expect(loaded.config.browser.headless).toBe(false);
+    expect(loaded.config.browser.executablePath).toBe('/usr/bin/chromium');
+    expect(loaded.config.browser.timeoutMs).toBe(45_000);
+    expect(loaded.config.vision.provider).toBe('ollama');
+    expect(loaded.config.vision.model).toBe('llava');
     expect(loaded.config.providers.openai?.apiKey).toBe('sk-test-value');
     expect(loaded.config.gateway.telegram.enabled).toBe(true);
     expect(loaded.config.gateway.telegram.allowedChats).toEqual(['1', '2']);

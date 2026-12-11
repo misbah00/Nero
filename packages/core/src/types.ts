@@ -68,6 +68,45 @@ export interface ProviderSettings {
   headers?: Record<string, string>;
 }
 
+export interface BrowserSettings {
+  enabled: boolean;
+  headless: boolean;
+  /** Explicit Chromium/Chrome executable. Empty means auto-detect. */
+  executablePath?: string;
+  viewportWidth: number;
+  viewportHeight: number;
+  /** Navigation and action timeout in milliseconds. */
+  timeoutMs: number;
+  /** Maximum characters of page text returned by browser_snapshot. */
+  maxTextChars: number;
+  /** Maximum browser sessions kept alive at once. */
+  maxSessions: number;
+}
+
+export interface VisionSettings {
+  enabled: boolean;
+  /** Provider id. Empty uses the provider of defaultModel. */
+  provider?: string;
+  /** Model id. Empty uses the provider's configured model. */
+  model?: string;
+  maxTokens: number;
+  timeoutMs: number;
+}
+
+export interface BrowserStatus {
+  enabled: boolean;
+  running: boolean;
+  sessions: number;
+  /** Resolved Chromium/Chrome executable, when a browser has been launched. */
+  executable?: string;
+}
+
+export interface VisionStatus {
+  enabled: boolean;
+  provider?: string;
+  model?: string;
+}
+
 /** Partial general-settings patch accepted by engines/UIs (desktop Settings, CLI). */
 export interface GeneralSettingsPatch {
   mode?: Mode;
@@ -261,6 +300,8 @@ export interface NeroConfig {
   maxSteps: number;
   contextWindow: number;
   providers: Record<string, ProviderSettings>;
+  browser: BrowserSettings;
+  vision: VisionSettings;
   memory: MemorySettings;
   userModel: UserModelSettings;
   skills: SkillSettings;
