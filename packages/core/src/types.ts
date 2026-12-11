@@ -149,6 +149,8 @@ export interface McpServerSettings {
   /** http/sse transport endpoint. */
   url?: string;
   headers?: Record<string, string>;
+  /** Use the OAuth flow for http/sse servers. Defaults to true. */
+  oauth?: boolean;
   /** Per-request timeout in milliseconds. Defaults to 60 seconds. */
   timeoutMs?: number;
 }
@@ -158,7 +160,7 @@ export interface McpSettings {
   servers: Record<string, McpServerSettings>;
 }
 
-export type McpServerState = 'disabled' | 'connecting' | 'ready' | 'error';
+export type McpServerState = 'disabled' | 'connecting' | 'ready' | 'error' | 'auth-required';
 
 export interface McpServerStatus {
   name: string;
@@ -166,7 +168,74 @@ export interface McpServerStatus {
   state: McpServerState;
   toolCount: number;
   tools: string[];
+  resourceCount: number;
+  resourceTemplateCount: number;
+  promptCount: number;
+  prompts: string[];
+  /** OAuth state for remote servers. */
+  auth: 'none' | 'authorized' | 'required';
   error?: string;
+}
+
+export interface McpResourceInfo {
+  server: string;
+  uri: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+  size?: number;
+}
+
+export interface McpResourceTemplateInfo {
+  server: string;
+  uriTemplate: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+export interface McpResourceContent {
+  uri: string;
+  mimeType?: string;
+  text?: string;
+  /** Base64-encoded binary payload. */
+  blob?: string;
+}
+
+export interface McpResourceReadResult {
+  server: string;
+  contents: McpResourceContent[];
+  /** Human/model readable rendering of the content, capped for prompts. */
+  text: string;
+}
+
+export interface McpPromptArgument {
+  name: string;
+  description?: string;
+  required?: boolean;
+}
+
+export interface McpPromptInfo {
+  server: string;
+  name: string;
+  title?: string;
+  description?: string;
+  arguments: McpPromptArgument[];
+}
+
+export interface McpPromptMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+export interface McpPromptResult {
+  server: string;
+  name: string;
+  description?: string;
+  messages: McpPromptMessage[];
+  text: string;
 }
 
 export interface McpToolInfo {

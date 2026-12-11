@@ -124,6 +124,7 @@ export function ChatView(props: {
   onCommand: (value: string) => void;
   sessionId?: string;
   hasSession: boolean;
+  draft?: { id: number; text: string };
 }): React.ReactElement {
   const [input, setInput] = useState('');
   const [highlight, setHighlight] = useState(0);
@@ -132,6 +133,14 @@ export function ChatView(props: {
   useEffect(() => {
     if (!props.busy) textareaRef.current?.focus();
   }, [props.busy, props.sessionId]);
+
+  useEffect(() => {
+    if (!props.draft) return;
+    setInput(props.draft.text);
+    setHighlight(0);
+    const timer = window.setTimeout(() => textareaRef.current?.focus(), 10);
+    return () => window.clearTimeout(timer);
+  }, [props.draft?.id]);
 
   useEffect(() => {
     textareaRef.current?.focus();

@@ -20,6 +20,7 @@ import { ChatView } from './views/ChatView';
 import { MemoryView } from './views/MemoryView';
 import { SkillsView } from './views/SkillsView';
 import { SchedulesView } from './views/SchedulesView';
+import { McpView } from './views/McpView';
 import { SettingsView } from './views/SettingsView';
 import { ApprovalModal } from './components/ApprovalModal';
 
@@ -109,6 +110,7 @@ export function App(): React.ReactElement {
   const [notice, setNotice] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [lastRun, setLastRun] = useState<CheckpointSummary | null>(null);
+  const [composerDraft, setComposerDraft] = useState<{ id: number; text: string } | undefined>();
 
   const currentSessionRef = useRef<Session | null>(null);
   const modeRef = useRef<Mode>('build');
@@ -624,6 +626,9 @@ export function App(): React.ReactElement {
         case '/schedules':
           setView('schedules');
           return;
+        case '/mcp':
+          setView('mcp');
+          return;
         case '/settings':
           setView('settings');
           return;
@@ -753,6 +758,7 @@ export function App(): React.ReactElement {
                 onCommand={(value) => void runCommand(value)}
                 sessionId={currentSession?.id}
                 hasSession={Boolean(currentSession)}
+                draft={composerDraft}
               />
               <ContextPanel
                 session={currentSession}
@@ -789,6 +795,16 @@ export function App(): React.ReactElement {
             />
           ) : null}
           {view === 'schedules' ? <SchedulesView onChanged={() => void refreshStatus()} /> : null}
+          {view === 'mcp' ? (
+            <McpView
+              status={status}
+              onChanged={() => void refreshStatus()}
+              onUsePrompt={(text) => {
+                setComposerDraft({ id: Date.now(), text });
+                setView('chat');
+              }}
+            />
+          ) : null}
           {view === 'settings' ? (
             <SettingsView
               status={status}

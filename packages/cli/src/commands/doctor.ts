@@ -102,13 +102,22 @@ export function registerDoctor(program: Command): void {
         const mcpServers = engine.getStatus().mcp;
         const mcpReady = mcpServers.filter((server) => server.state === 'ready').length;
         const mcpFailures = mcpServers.filter((server) => server.state === 'error');
+        const mcpAuth = mcpServers.filter((server) => server.state === 'auth-required');
+        const mcpCounts = mcpServers.reduce(
+          (total, server) => ({
+            tools: total.tools + server.toolCount,
+            resources: total.resources + server.resourceCount,
+            prompts: total.prompts + server.promptCount,
+          }),
+          { tools: 0, resources: 0, prompts: 0 },
+        );
         checks.push({
           name: 'MCP',
-          status: mcpFailures.length > 0 ? 'warn' : 'ok',
+          status: mcpFailures.length > 0 || mcpAuth.length > 0 ? 'warn' : 'ok',
           detail:
             mcpServers.length === 0
               ? 'no servers configured'
-              : `${mcpReady}/${mcpServers.length} ready${mcpFailures.length ? ` · ${mcpFailures.map((server) => server.name).join(', ')} failed` : ''}`,
+              : `${mcpReady}/${mcpServers.length} ready · ${mcpCounts.tools} tools, ${mcpCounts.resources} resources, ${mcpCounts.prompts} prompts${mcpAuth.length ? ` · OAuth needed: ${mcpAuth.map((server) => server.name).join(', ')}` : ''}${mcpFailures.length ? ` · failed: ${mcpFailures.map((server) => server.name).join(', ')}` : ''}`,
         });
         checks.push({
           name: 'Schedules',

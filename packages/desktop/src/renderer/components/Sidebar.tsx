@@ -1,13 +1,14 @@
 import React from 'react';
 import type { EngineStatus, Session } from '@nero/core';
 
-export type View = 'chat' | 'memory' | 'skills' | 'schedules' | 'settings';
+export type View = 'chat' | 'memory' | 'skills' | 'schedules' | 'mcp' | 'settings';
 
 const NAV: Array<{ id: View; label: string; glyph: string }> = [
   { id: 'chat', label: 'Chat', glyph: '◇' },
   { id: 'memory', label: 'Memory', glyph: '◈' },
   { id: 'skills', label: 'Skills', glyph: '✦' },
   { id: 'schedules', label: 'Schedules', glyph: '◷' },
+  { id: 'mcp', label: 'MCP', glyph: '⬡' },
   { id: 'settings', label: 'Settings', glyph: '⚙' },
 ];
 
@@ -60,6 +61,7 @@ export function Sidebar(props: {
     memory: String(props.status.memories),
     skills: String(props.status.skills),
     schedules: String(props.status.schedules),
+    mcp: String(props.status.mcp.length),
     settings: undefined,
   };
 

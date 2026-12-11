@@ -17,6 +17,7 @@ const COMMANDS: Array<{ label: string; hint: string; command?: string; view?: Vi
   { label: 'Open Skills', hint: '/skills', view: 'skills' },
   { label: 'Open Memory', hint: '/memory', view: 'memory' },
   { label: 'Open Schedules', hint: '/schedules', view: 'schedules' },
+  { label: 'Open MCP servers', hint: '/mcp', view: 'mcp' },
   { label: 'Open Settings', hint: '/settings', view: 'settings' },
 ];
 

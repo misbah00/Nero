@@ -23,6 +23,14 @@ const bridge: NeroBridge = {
   listProviderModels: (id: string, overrides?: { baseUrl?: string; apiKey?: string }) =>
     ipcRenderer.invoke(IPC.listProviderModels, id, overrides),
   reloadMcp: () => ipcRenderer.invoke(IPC.mcpReload),
+  mcpResources: (server?: string) => ipcRenderer.invoke(IPC.mcpResources, server),
+  mcpPrompts: (server?: string) => ipcRenderer.invoke(IPC.mcpPrompts, server),
+  mcpReadResource: (server: string, uri: string) =>
+    ipcRenderer.invoke(IPC.mcpReadResource, server, uri),
+  mcpGetPrompt: (server: string, name: string, args?: Record<string, string>) =>
+    ipcRenderer.invoke(IPC.mcpGetPrompt, server, name, args),
+  mcpLogin: (server: string) => ipcRenderer.invoke(IPC.mcpLogin, server),
+  mcpLogout: (server: string) => ipcRenderer.invoke(IPC.mcpLogout, server),
 
   sessions: {
     list: (limit?: number) => ipcRenderer.invoke(IPC.sessionsList, limit),

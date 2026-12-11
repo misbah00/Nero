@@ -189,6 +189,39 @@ function registerIpc(): void {
     },
   );
   ipcMain.handle(IPC.mcpReload, () => ensureEngine().reloadMcp());
+  ipcMain.handle(IPC.mcpResources, (_event, server?: string) => ({
+    resources: ensureEngine().listMcpResources(server),
+    templates: ensureEngine().listMcpResourceTemplates(server),
+  }));
+  ipcMain.handle(IPC.mcpPrompts, (_event, server?: string) => ensureEngine().listMcpPrompts(server));
+  ipcMain.handle(IPC.mcpReadResource, (_event, server: string, uri: string) =>
+    ensureEngine().readMcpResource(server, uri),
+  );
+  ipcMain.handle(
+    IPC.mcpGetPrompt,
+    (_event, server: string, name: string, args?: Record<string, string>) =>
+      ensureEngine().getMcpPrompt(server, name, args),
+  );
+  ipcMain.handle(IPC.mcpLogin, async (_event, server: string) => {
+    const login = ensureEngine().createMcpLogin(server, { interactive: true });
+    try {
+      const result = await login.begin();
+      if (result.status === 'REDIRECT') {
+        if (!result.authorizationUrl) throw new Error('The authorization server did not return a URL.');
+        await shell.openExternal(result.authorizationUrl);
+        await login.waitForCallback(300_000);
+      }
+      return await ensureEngine().reloadMcp();
+    } finally {
+      await login.close();
+    }
+  });
+  ipcMain.handle(IPC.mcpLogout, async (_event, server: string) => {
+    const engine = ensureEngine();
+    const cleared = engine.clearMcpAuth(server);
+    await engine.reloadMcp();
+    return cleared;
+  });
 
   ipcMain.handle(IPC.sessionsList, (_event, limit?: number) =>
     ensureEngine().listSessions({ limit: typeof limit === 'number' ? limit : 50 }),

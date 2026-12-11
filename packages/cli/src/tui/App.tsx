@@ -56,7 +56,7 @@ const COMMANDS: Array<{ name: string; description: string }> = [
   { name: '/unpin', description: 'unpin a skill from this session' },
   { name: '/schedule', description: 'create a scheduled task in natural language' },
   { name: '/schedules', description: 'list scheduled tasks' },
-  { name: '/mcp', description: 'show MCP servers and tools' },
+  { name: '/mcp', description: 'show MCP servers, tools, resources and prompts' },
   { name: '/status', description: 'show engine status' },
   { name: '/init', description: 'create NERO.md project instructions' },
   { name: '/clear', description: 'clear the transcript view' },
@@ -672,6 +672,122 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
           });
           return;
         }
+        if (sub === 'resources') {
+          const server = subRest.join(' ') || undefined;
+          const resources = engine.listMcpResources(server);
+          const templates = engine.listMcpResourceTemplates(server);
+          addItem({
+            type: 'notice',
+            text:
+              resources.length === 0 && templates.length === 0
+                ? server
+                  ? `No MCP resources from "${server}".`
+                  : 'No MCP resources available.'
+                : [
+                    ...(resources.length > 0
+                      ? [
+                          server ? `MCP resources from ${server}:` : 'MCP resources:',
+                          ...resources.map(
+                            (resource) =>
+                              `  ${resource.uri}  ${resource.title ?? resource.name}${resource.mimeType ? ` (${resource.mimeType})` : ''}`,
+                          ),
+                        ]
+                      : []),
+                    ...(templates.length > 0
+                      ? [
+                          '',
+                          'Resource templates:',
+                          ...templates.map(
+                            (template) => `  ${template.uriTemplate}  ${template.title ?? template.name}`,
+                          ),
+                        ]
+                      : []),
+                    '',
+                    'Read one with /mcp read <server> <uri>.',
+                  ].join('\n'),
+          });
+          return;
+        }
+        if (sub === 'read') {
+          const [server, ...uriParts] = subRest;
+          const uri = uriParts.join(' ');
+          if (!server || !uri) {
+            addItem({ type: 'error', text: 'Usage: /mcp read <server> <uri>' });
+            return;
+          }
+          await withBusy(async () => {
+            const result = await engine.readMcpResource(server, uri);
+            addItem({ type: 'notice', text: result.text });
+          });
+          return;
+        }
+        if (sub === 'prompts') {
+          const server = subRest.join(' ') || undefined;
+          const prompts = engine.listMcpPrompts(server);
+          addItem({
+            type: 'notice',
+            text:
+              prompts.length === 0
+                ? server
+                  ? `No MCP prompts from "${server}".`
+                  : 'No MCP prompts available.'
+                : [
+                    server ? `MCP prompts from ${server}:` : 'MCP prompts:',
+                    ...prompts.map((prompt) => {
+                      const args = prompt.arguments
+                        .map((argument) => `${argument.name}${argument.required ? '*' : ''}`)
+                        .join(', ');
+                      return `  ${prompt.name}${args ? ` (${args})` : ''}\n    ${prompt.description?.split('\n')[0] ?? ''}`;
+                    }),
+                    '',
+                    'Use one with /mcp prompt <server> <name> [key=value ...].',
+                  ].join('\n'),
+          });
+          return;
+        }
+        if (sub === 'prompt') {
+          const [server, name, ...argParts] = subRest;
+          if (!server || !name) {
+            addItem({ type: 'error', text: 'Usage: /mcp prompt <server> <name> [key=value ...]' });
+            return;
+          }
+          const args: Record<string, string> = {};
+          for (const part of argParts) {
+            const index = part.indexOf('=');
+            if (index <= 0) {
+              addItem({ type: 'error', text: `Prompt arguments use key=value, got "${part}".` });
+              return;
+            }
+            args[part.slice(0, index)] = part.slice(index + 1);
+          }
+          busyRef.current = true;
+          setBusy(true);
+          let promptText: string;
+          try {
+            const result = await engine.getMcpPrompt(server, name, args);
+            promptText = result.text;
+          } catch (error) {
+            busyRef.current = false;
+            setBusy(false);
+            addItem({ type: 'error', text: error instanceof Error ? error.message : String(error) });
+            return;
+          }
+          busyRef.current = false;
+          setBusy(false);
+          addItem({ type: 'user', text: promptText });
+          void runChat(promptText);
+          return;
+        }
+        if (sub === 'login') {
+          const server = subRest.join(' ');
+          addItem({
+            type: 'notice',
+            text: server
+              ? `Run \`nero mcp login ${server}\` from a terminal to authorize this server, then /mcp reload.`
+              : 'Usage: /mcp login <server> (run `nero mcp login <server>` in a terminal).',
+          });
+          return;
+        }
         const statuses = engine.listMcpServers();
         addItem({
           type: 'notice',
@@ -681,12 +797,22 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
               : [
                   'MCP servers:',
                   ...statuses.map((status) => {
-                    const mark = status.state === 'ready' ? '●' : status.state === 'error' ? '✖' : status.state === 'connecting' ? '◐' : '○';
-                    const line = `  ${mark} ${status.name}  ${status.transport}  ${status.state}  ${status.toolCount} tool(s)`;
-                    return status.error ? `${line}\n    ${status.error}` : line;
+                    const mark =
+                      status.state === 'ready'
+                        ? '●'
+                        : status.state === 'auth-required'
+                          ? '⚿'
+                          : status.state === 'error'
+                            ? '✖'
+                            : status.state === 'connecting'
+                              ? '◐'
+                              : '○';
+                    const line = `  ${mark} ${status.name}  ${status.transport}  ${status.state}  ${status.toolCount} tool(s) · ${status.resourceCount} resource(s) · ${status.promptCount} prompt(s)${status.auth === 'authorized' ? ' · oauth' : ''}`;
+                    const login = status.state === 'auth-required' ? `\n    Run \`nero mcp login ${status.name}\`, then /mcp reload.` : '';
+                    return status.error ? `${line}\n    ${status.error}${login}` : line;
                   }),
                   '',
-                  '/mcp tools [server] · /mcp reload · manage with `nero mcp`',
+                  '/mcp tools|resources|prompts [server] · /mcp read <server> <uri> · /mcp prompt <server> <name> [key=value] · /mcp reload',
                 ].join('\n'),
         });
         return;

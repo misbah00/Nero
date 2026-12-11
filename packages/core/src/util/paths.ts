@@ -10,6 +10,8 @@ export interface NeroPaths {
   logsDir: string;
   checkpointsDir: string;
   userModelFile: string;
+  /** OAuth tokens and client registrations for remote MCP servers. */
+  mcpAuthFile: string;
   workspace: string;
 }
 
@@ -33,6 +35,7 @@ export function resolveNeroPaths(options: { home?: string; workspace?: string } 
     logsDir: path.join(home, 'logs'),
     checkpointsDir: path.join(home, 'checkpoints'),
     userModelFile: path.join(home, 'USER.md'),
+    mcpAuthFile: path.join(home, 'mcp-auth.json'),
     workspace,
   };
 }

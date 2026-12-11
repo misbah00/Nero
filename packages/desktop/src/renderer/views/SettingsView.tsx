@@ -328,8 +328,10 @@ export function SettingsView(props: {
           MCP servers <span className="count">{props.status.mcp.length}</span>
         </div>
         <p className="card-note">
-          Model Context Protocol servers add external tools (GitHub, databases, browsers, internal APIs) to Nero. Add servers with{' '}
-          <code>nero mcp add</code> or edit <code>~/.nero/config.json</code>, then reload. Non-read-only tools use the approval flow.
+          Model Context Protocol servers add external tools, resources and prompts (GitHub, databases, browsers, internal APIs)
+          to Nero. Add servers with <code>nero mcp add</code> or edit <code>~/.nero/config.json</code>, then reload. Non-read-only
+          tools use the approval flow; remote servers can use OAuth from the <strong>MCP</strong> page. OAuth tokens live in{' '}
+          <code>~/.nero/mcp-auth.json</code>.
         </p>
         {props.status.mcp.length === 0 ? (
           <div className="empty-note">No MCP servers configured. Try `nero mcp add filesystem --command npx --arg -y --arg @modelcontextprotocol/server-filesystem --arg .`</div>
@@ -341,8 +343,10 @@ export function SettingsView(props: {
                 <div className="list-main">
                   <div>{server.name}</div>
                   <div className="list-meta">
-                    {server.transport} · {server.toolCount} tool{server.toolCount === 1 ? '' : 's'}
-                    {server.tools.length > 0 ? ` · ${server.tools.join(', ')}` : ''}
+                    {server.transport} · {server.toolCount} tool{server.toolCount === 1 ? '' : 's'} ·{' '}
+                    {server.resourceCount} resource{server.resourceCount === 1 ? '' : 's'} · {server.promptCount} prompt
+                    {server.promptCount === 1 ? '' : 's'}
+                    {server.auth === 'authorized' ? ' · OAuth' : ''}
                   </div>
                   {server.error ? <div className="list-meta danger-text">{server.error}</div> : null}
                 </div>
@@ -351,6 +355,9 @@ export function SettingsView(props: {
           </ul>
         )}
         <div className="form-row end">
+          {props.status.mcp.some((server) => server.state === 'auth-required') ? (
+            <span className="card-note">Authorization is needed. Open the MCP page to log in.</span>
+          ) : null}
           <button
             className="button small ghost"
             disabled={busyId === '__mcp__'}

@@ -7,6 +7,11 @@ import type {
   ApprovalRule,
   CheckpointSummary,
   LLMProvider,
+  McpPromptInfo,
+  McpPromptResult,
+  McpResourceInfo,
+  McpResourceReadResult,
+  McpResourceTemplateInfo,
   McpServerStatus,
   McpToolInfo,
   MemoryEntry,
@@ -45,8 +50,9 @@ import { LearningService } from '../memory/learning.js';
 import { SkillsService, type ImportSkillsInput } from '../skills/skills-service.js';
 import { Agent, type RunCompletion } from '../agent/agent.js';
 import { ToolRegistry } from '../tools/index.js';
-import { McpTool } from '../tools/mcp-tools.js';
-import { McpManager } from '../mcp/mcp-manager.js';
+import { McpListResourcesTool, McpReadResourceTool, McpTool } from '../tools/mcp-tools.js';
+import { McpManager, type McpOAuthLoginRequest } from '../mcp/mcp-manager.js';
+import { McpAuthStore, type McpOAuthLogin } from '../mcp/mcp-auth.js';
 import {
   createEmbeddingProvider,
   createProvider,
@@ -234,6 +240,7 @@ export class NeroEngine {
       workspace: loaded.paths.workspace,
       logger,
       env: loaded.env,
+      authStore: new McpAuthStore(loaded.paths.mcpAuthFile, logger),
       clientName: 'nero',
       clientVersion: NERO_VERSION,
     });
@@ -477,6 +484,35 @@ export class NeroEngine {
     return this.mcp.tools().map(({ definition: _definition, ...info }) => info);
   }
 
+  listMcpResources(server?: string): McpResourceInfo[] {
+    return this.mcp.resources(server);
+  }
+
+  listMcpResourceTemplates(server?: string): McpResourceTemplateInfo[] {
+    return this.mcp.resourceTemplates(server);
+  }
+
+  listMcpPrompts(server?: string): McpPromptInfo[] {
+    return this.mcp.prompts(server);
+  }
+
+  readMcpResource(server: string, uri: string): Promise<McpResourceReadResult> {
+    return this.mcp.readResource(server, uri);
+  }
+
+  getMcpPrompt(server: string, name: string, args: Record<string, string> = {}): Promise<McpPromptResult> {
+    return this.mcp.getPrompt(server, name, args);
+  }
+
+  /** Begin an OAuth login for a remote MCP server. */
+  createMcpLogin(serverName: string, options: McpOAuthLoginRequest = {}): McpOAuthLogin {
+    return this.mcp.createOAuthLogin(serverName, options);
+  }
+
+  clearMcpAuth(serverName: string): boolean {
+    return this.mcp.clearOAuth(serverName);
+  }
+
   /** Re-read MCP settings from disk, reconnect every server and rebuild tool definitions. */
   async reloadMcp(): Promise<McpServerStatus[]> {
     const loaded = loadConfig({
@@ -496,6 +532,12 @@ export class NeroEngine {
     for (const descriptor of descriptors) {
       this.tools.set(new McpTool(descriptor, this.mcp));
       this.mcpToolNames.add(descriptor.exposedName);
+    }
+    if (this.mcp.statuses().some((server) => server.state === 'ready')) {
+      for (const tool of [new McpListResourcesTool(this.mcp), new McpReadResourceTool(this.mcp)]) {
+        this.tools.set(tool);
+        this.mcpToolNames.add(tool.definition.name);
+      }
     }
   }
 

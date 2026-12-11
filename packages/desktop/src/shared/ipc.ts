@@ -8,6 +8,11 @@ import type {
   GeneralSettingsPatch,
   MemoryEntry,
   MemoryKind,
+  McpPromptInfo,
+  McpPromptResult,
+  McpResourceInfo,
+  McpResourceReadResult,
+  McpResourceTemplateInfo,
   McpServerStatus,
   Mode,
   NeroConfig,
@@ -30,6 +35,12 @@ export const IPC = {
   updateProviderSettings: 'nero:config:provider',
   listProviderModels: 'nero:provider:models',
   mcpReload: 'nero:mcp:reload',
+  mcpResources: 'nero:mcp:resources',
+  mcpPrompts: 'nero:mcp:prompts',
+  mcpReadResource: 'nero:mcp:read-resource',
+  mcpGetPrompt: 'nero:mcp:get-prompt',
+  mcpLogin: 'nero:mcp:login',
+  mcpLogout: 'nero:mcp:logout',
   sessionsList: 'nero:sessions:list',
   sessionsCreate: 'nero:sessions:create',
   sessionsMessages: 'nero:sessions:messages',
@@ -137,6 +148,12 @@ export interface NeroBridge {
   updateProviderSettings(id: string, settings: ProviderSettings): Promise<void>;
   listProviderModels(id: string, overrides?: { baseUrl?: string; apiKey?: string }): Promise<string[]>;
   reloadMcp(): Promise<McpServerStatus[]>;
+  mcpResources(server?: string): Promise<{ resources: McpResourceInfo[]; templates: McpResourceTemplateInfo[] }>;
+  mcpPrompts(server?: string): Promise<McpPromptInfo[]>;
+  mcpReadResource(server: string, uri: string): Promise<McpResourceReadResult>;
+  mcpGetPrompt(server: string, name: string, args?: Record<string, string>): Promise<McpPromptResult>;
+  mcpLogin(server: string): Promise<McpServerStatus[]>;
+  mcpLogout(server: string): Promise<boolean>;
 
   sessions: {
     list(limit?: number): Promise<Session[]>;

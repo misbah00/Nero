@@ -93,6 +93,7 @@ const mcpServerSchema = z
     cwd: z.string().min(1).optional(),
     url: z.string().url().optional(),
     headers: z.record(z.string(), z.string()).optional(),
+    oauth: z.boolean().optional(),
     timeoutMs: z.number().int().min(1_000).max(600_000).optional(),
   })
   .refine(
