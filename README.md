@@ -354,6 +354,8 @@ Features: streaming chat with Markdown rendering, collapsible reasoning, plan ca
 
 Build targets: macOS (`dmg`, `zip`), Windows (`nsis`), Linux (`AppImage`, `deb`). Signing/notarization is left to your release pipeline.
 
+On some Wayland systems Electron logs a Vulkan compatibility error while the app still works. Launch with `--ozone-platform=x11` (or run the packaged binary with that flag) to silence it.
+
 ## Telegram and Discord
 
 1. Create a Telegram bot with [@BotFather](https://t.me/BotFather), or a Discord application/bot and enable the **Message Content** intent.
@@ -502,6 +504,7 @@ npm run desktop        # Vite + Electron dev
 - Commander + Ink 8 + React 19 for the TUI, `cli-highlight` for code
 - grammY and discord.js for the gateway
 - Electron 45 + Vite + React + marked + DOMPurify for the desktop app
+- `playwright-core` stays external in the Electron main bundle because it resolves `browsers.json` relative to its own package
 - Vitest for unit and integration tests
 
 Tests cover config merging/redaction, SQLite/FTS memory, the engine lifecycle, file tools and sandboxing, providers with mocked streams, MCP stdio discovery/calls/resources/prompts, OAuth discovery/registration/PKCE/token refresh, browser navigation/snapshots/typing/screenshots against a local page, vision requests for OpenAI-compatible and Anthropic endpoints, and cron helpers.
