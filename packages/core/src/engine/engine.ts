@@ -7,6 +7,8 @@ import type {
   ApprovalRule,
   CheckpointSummary,
   LLMProvider,
+  McpServerStatus,
+  McpToolInfo,
   MemoryEntry,
   MemoryKind,
   Mode,
@@ -43,6 +45,8 @@ import { LearningService } from '../memory/learning.js';
 import { SkillsService, type ImportSkillsInput } from '../skills/skills-service.js';
 import { Agent, type RunCompletion } from '../agent/agent.js';
 import { ToolRegistry } from '../tools/index.js';
+import { McpTool } from '../tools/mcp-tools.js';
+import { McpManager } from '../mcp/mcp-manager.js';
 import {
   createEmbeddingProvider,
   createProvider,
@@ -112,6 +116,7 @@ export interface EngineStatus {
   skills: number;
   schedules: number;
   providers: ProviderInfo[];
+  mcp: McpServerStatus[];
   paths: NeroPaths;
 }
 
@@ -137,12 +142,14 @@ export class NeroEngine {
   readonly tools: ToolRegistry;
   readonly approvalRules: ApprovalRuleStore;
   readonly checkpoints: CheckpointService;
+  readonly mcp: McpManager;
 
   private readonly db: NeroDatabase;
   private readonly learning: LearningService;
   private readonly providerCache = new Map<string, LLMProvider>();
   private readonly background = new Set<Promise<void>>();
   private readonly learningSessions = new Set<string>();
+  private readonly mcpToolNames = new Set<string>();
   private scheduleRunner?: ScheduleRunner;
   private closed = false;
 
@@ -160,6 +167,7 @@ export class NeroEngine {
     learning: LearningService,
     approvalRules: ApprovalRuleStore,
     checkpoints: CheckpointService,
+    mcp: McpManager,
   ) {
     this.config = config;
     this.paths = paths;
@@ -174,6 +182,7 @@ export class NeroEngine {
     this.learning = learning;
     this.approvalRules = approvalRules;
     this.checkpoints = checkpoints;
+    this.mcp = mcp;
   }
 
   static async create(options: NeroEngineOptions = {}): Promise<NeroEngine> {
@@ -221,6 +230,13 @@ export class NeroEngine {
       config: loaded.config,
       logger,
     });
+    const mcp = new McpManager(loaded.config.mcp, {
+      workspace: loaded.paths.workspace,
+      logger,
+      env: loaded.env,
+      clientName: 'nero',
+      clientVersion: NERO_VERSION,
+    });
 
     const engine = new NeroEngine(
       loaded.config,
@@ -236,15 +252,26 @@ export class NeroEngine {
       learning,
       approvalRules,
       checkpoints,
+      mcp,
     );
 
     engine.configureEmbeddings();
+    mcp.onToolsChanged = (descriptors) => engine.syncMcpTools(descriptors);
     try {
       await skills.refresh();
     } catch (error) {
       logger.warn('Skill indexing failed', {
         error: error instanceof Error ? error.message : String(error),
       });
+    }
+    try {
+      await mcp.start();
+    } catch (error) {
+      logger.warn('MCP startup failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      engine.syncMcpTools();
     }
 
     logger.info('Nero engine ready', {
@@ -442,6 +469,36 @@ export class NeroEngine {
     return this.approvalRules.clear(input);
   }
 
+  listMcpServers(): McpServerStatus[] {
+    return this.mcp.statuses();
+  }
+
+  listMcpTools(): McpToolInfo[] {
+    return this.mcp.tools().map(({ definition: _definition, ...info }) => info);
+  }
+
+  /** Re-read MCP settings from disk, reconnect every server and rebuild tool definitions. */
+  async reloadMcp(): Promise<McpServerStatus[]> {
+    const loaded = loadConfig({
+      home: this.paths.home,
+      workspace: this.paths.workspace,
+      writeDefault: false,
+    });
+    this.config.mcp = loaded.config.mcp;
+    const statuses = await this.mcp.reload(this.config.mcp, loaded.env);
+    this.syncMcpTools();
+    return statuses;
+  }
+
+  private syncMcpTools(descriptors = this.mcp.tools()): void {
+    for (const name of this.mcpToolNames) this.tools.remove(name);
+    this.mcpToolNames.clear();
+    for (const descriptor of descriptors) {
+      this.tools.set(new McpTool(descriptor, this.mcp));
+      this.mcpToolNames.add(descriptor.exposedName);
+    }
+  }
+
   async *chat(input: string, options: ChatOptions = {}): AsyncGenerator<AgentEvent> {
     if (this.closed) {
       yield { type: 'error', message: 'Nero engine is closed.' };
@@ -513,6 +570,7 @@ export class NeroEngine {
         logger: this.logger,
         onRunComplete: (completion) => this.handleRunComplete(completion),
         checkpoint: (absolutePath) => this.checkpoints.capture(sessionId, runId, absolutePath, workspace),
+        mcpInstructions: () => this.mcp.instructions(),
       },
       session,
       provider,
@@ -816,6 +874,7 @@ export class NeroEngine {
       skills: this.skills.list().length,
       schedules: this.schedulesStore.list().length,
       providers: this.listProviders(),
+      mcp: this.mcp.statuses(),
       paths: this.paths,
     };
   }
@@ -829,6 +888,7 @@ export class NeroEngine {
     this.closed = true;
     this.stopScheduler();
     await this.flush();
+    await this.mcp.close();
     this.db.close();
   }
 }

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import dotenv from 'dotenv';
-import type { Mode, NeroConfig, ProviderSettings } from '../types.js';
+import type { McpSettings, Mode, NeroConfig, ProviderSettings } from '../types.js';
 import { ConfigError } from '../util/errors.js';
 import { ensureNeroDirs, resolveNeroPaths, type NeroPaths } from '../util/paths.js';
 
@@ -67,6 +67,7 @@ export function defaultConfig(): NeroConfig {
       discord: { enabled: false, allowedGuilds: [] },
       api: { enabled: false, port: 8787, host: '127.0.0.1' },
     },
+    mcp: { enabled: true, servers: {} },
     ui: { showReasoning: true, timestamps: false },
     logLevel: 'info',
   };
@@ -81,6 +82,30 @@ const providerSchema = z.object({
 });
 
 const modeSchema = z.enum(['build', 'plan']);
+
+const mcpServerSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    transport: z.enum(['stdio', 'http', 'sse']).optional(),
+    command: z.string().min(1).optional(),
+    args: z.array(z.string()).optional(),
+    env: z.record(z.string(), z.string()).optional(),
+    cwd: z.string().min(1).optional(),
+    url: z.string().url().optional(),
+    headers: z.record(z.string(), z.string()).optional(),
+    timeoutMs: z.number().int().min(1_000).max(600_000).optional(),
+  })
+  .refine(
+    (server) => {
+      const transport = server.transport ?? (server.command ? 'stdio' : server.url ? 'http' : undefined);
+      if (!transport) return false;
+      return transport === 'stdio' ? Boolean(server.command) : Boolean(server.url);
+    },
+    {
+      message:
+        'MCP server needs a command for stdio or a url for http/sse (set transport explicitly when both are present)',
+    },
+  );
 
 const configSchema = z.object({
   version: z.literal(1),
@@ -131,6 +156,10 @@ const configSchema = z.object({
       host: z.string().min(1),
       token: z.string().optional(),
     }),
+  }),
+  mcp: z.object({
+    enabled: z.boolean(),
+    servers: z.record(z.string(), mcpServerSchema),
   }),
   ui: z.object({
     showReasoning: z.boolean(),
@@ -193,6 +222,8 @@ export interface LoadedConfig {
   config: NeroConfig;
   paths: NeroPaths;
   warnings: string[];
+  /** Effective environment after optional `.env` merging (used by MCP expansions). */
+  env: NodeJS.ProcessEnv;
 }
 
 export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
@@ -275,6 +306,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   if (env.NERO_AUTO_SKILLS !== undefined) merged.skills.autoCreate = envBool(env, 'NERO_AUTO_SKILLS', true);
   if (env.NERO_AUTO_MEMORY !== undefined) merged.memory.autoCapture = envBool(env, 'NERO_AUTO_MEMORY', true);
   if (env.NERO_SHOW_REASONING !== undefined) merged.ui.showReasoning = envBool(env, 'NERO_SHOW_REASONING', true);
+  if (env.NERO_MCP_ENABLED !== undefined) merged.mcp.enabled = envBool(env, 'NERO_MCP_ENABLED', true);
 
   if (env.TELEGRAM_BOT_TOKEN) {
     merged.gateway.telegram.token = env.TELEGRAM_BOT_TOKEN;
@@ -326,7 +358,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   }
 
   ensureNeroDirs(paths);
-  return { config, paths, warnings };
+  return { config, paths, warnings, env };
 }
 
 /** Persist a partial config without ever writing env-derived secrets. */
@@ -340,6 +372,22 @@ export function persistConfigPatch(paths: NeroPaths, patch: unknown): void {
     }
   }
   const next = deepMerge(existing, patch);
+  fs.mkdirSync(path.dirname(paths.configFile), { recursive: true });
+  fs.writeFileSync(paths.configFile, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+}
+
+/** Persist MCP settings, replacing the server map so removals are durable. */
+export function persistMcpSettings(paths: NeroPaths, settings: McpSettings): void {
+  let existing: Record<string, unknown> = {};
+  if (fs.existsSync(paths.configFile)) {
+    try {
+      existing = JSON.parse(fs.readFileSync(paths.configFile, 'utf8')) as Record<string, unknown>;
+    } catch {
+      existing = {};
+    }
+  }
+  const next = deepMerge(existing, { mcp: { enabled: settings.enabled } });
+  next.mcp = { enabled: settings.enabled, servers: settings.servers };
   fs.mkdirSync(path.dirname(paths.configFile), { recursive: true });
   fs.writeFileSync(paths.configFile, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
 }
@@ -361,6 +409,10 @@ export function redactConfig(config: NeroConfig): NeroConfig {
   if (clone.gateway.telegram.token) clone.gateway.telegram.token = 'redacted';
   if (clone.gateway.discord.token) clone.gateway.discord.token = 'redacted';
   if (clone.gateway.api.token) clone.gateway.api.token = 'redacted';
+  for (const server of Object.values(clone.mcp.servers)) {
+    for (const key of Object.keys(server.env ?? {})) server.env![key] = 'redacted';
+    for (const key of Object.keys(server.headers ?? {})) server.headers![key] = 'redacted';
+  }
   return clone;
 }
 

@@ -137,9 +137,13 @@ export function registerConfig(program: Command): void {
           const flag = value === 'true' || value === '1';
           patch.scheduler = { enabled: flag };
           engine.config.scheduler.enabled = flag;
+        } else if (key === 'mcp.enabled') {
+          const flag = value === 'true' || value === '1';
+          patch.mcp = { enabled: flag };
+          engine.config.mcp.enabled = flag;
         } else {
           throw new Error(
-            `Unsupported key "${key}". Try default-model, mode, scheduler.timezone, temperature, maxTokens, maxSteps, logLevel, ui.showReasoning, memory.enabled, memory.autoCapture, skills.autoCreate, scheduler.enabled.`,
+            `Unsupported key "${key}". Try default-model, mode, scheduler.timezone, temperature, maxTokens, maxSteps, logLevel, ui.showReasoning, memory.enabled, memory.autoCapture, skills.autoCreate, scheduler.enabled, mcp.enabled.`,
           );
         }
         persistConfigPatch(engine.paths, patch);

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { defaultConfig, loadConfig, persistConfigPatch, redactConfig } from './index.js';
+import { defaultConfig, loadConfig, persistConfigPatch, persistMcpSettings, redactConfig } from './index.js';
 
 const tempDirs: string[] = [];
 
@@ -79,6 +79,47 @@ describe('config', () => {
     expect(redacted.providers.openai?.apiKey).not.toContain('abcdefghijklmnop');
     expect(redacted.gateway.telegram.token).toBe('redacted');
     expect(redacted.gateway.api.token).toBe('redacted');
+  });
+
+  it('persists MCP servers and redacts their secrets', () => {
+    const home = tempDir();
+    const workspace = joinWorkspace();
+    const loaded = loadConfig({ home, workspace, env: {} });
+    expect(loaded.config.mcp).toEqual({ enabled: true, servers: {} });
+
+    loaded.config.mcp.servers.github = {
+      command: 'npx',
+      args: ['-y', '@modelcontextprotocol/server-github'],
+      env: { GITHUB_TOKEN: 'ghp_secret' },
+    };
+    loaded.config.mcp.servers.remote = {
+      url: 'https://mcp.example.com/mcp',
+      headers: { Authorization: 'Bearer secret' },
+    };
+    persistMcpSettings(loaded.paths, loaded.config.mcp);
+
+    const reloaded = loadConfig({ home, workspace, env: {} });
+    expect(reloaded.config.mcp.servers.github?.command).toBe('npx');
+    expect(reloaded.config.mcp.servers.remote?.url).toBe('https://mcp.example.com/mcp');
+    expect(reloaded.config.mcp.enabled).toBe(true);
+
+    const redacted = redactConfig(reloaded.config);
+    expect(redacted.mcp.servers.github?.env?.GITHUB_TOKEN).toBe('redacted');
+    expect(redacted.mcp.servers.remote?.headers?.Authorization).toBe('redacted');
+
+    persistMcpSettings(reloaded.paths, { enabled: true, servers: {} });
+    const cleared = loadConfig({ home, workspace, env: {} });
+    expect(cleared.config.mcp.servers).toEqual({});
+  });
+
+  it('rejects MCP servers without a command or url', () => {
+    const home = tempDir();
+    const workspace = joinWorkspace();
+    const loaded = loadConfig({ home, workspace, env: {} });
+    const config = JSON.parse(readFileSync(loaded.paths.configFile, 'utf8')) as Record<string, unknown>;
+    config.mcp = { enabled: true, servers: { broken: { args: ['x'] } } };
+    writeFileSync(loaded.paths.configFile, JSON.stringify(config), 'utf8');
+    expect(() => loadConfig({ home, workspace, env: {} })).toThrow(/Invalid Nero config/);
   });
 
   it('rejects malformed config files', () => {

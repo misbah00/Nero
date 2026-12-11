@@ -188,6 +188,7 @@ function registerIpc(): void {
       return ensureEngine().listProviderModels(id, overrides);
     },
   );
+  ipcMain.handle(IPC.mcpReload, () => ensureEngine().reloadMcp());
 
   ipcMain.handle(IPC.sessionsList, (_event, limit?: number) =>
     ensureEngine().listSessions({ limit: typeof limit === 'number' ? limit : 50 }),

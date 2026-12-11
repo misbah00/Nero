@@ -8,6 +8,7 @@ import type {
   GeneralSettingsPatch,
   MemoryEntry,
   MemoryKind,
+  McpServerStatus,
   Mode,
   NeroConfig,
   ProviderInfo,
@@ -28,6 +29,7 @@ export const IPC = {
   updateGeneralSettings: 'nero:config:general',
   updateProviderSettings: 'nero:config:provider',
   listProviderModels: 'nero:provider:models',
+  mcpReload: 'nero:mcp:reload',
   sessionsList: 'nero:sessions:list',
   sessionsCreate: 'nero:sessions:create',
   sessionsMessages: 'nero:sessions:messages',
@@ -134,6 +136,7 @@ export interface NeroBridge {
   updateGeneralSettings(patch: GeneralSettingsPatch): Promise<void>;
   updateProviderSettings(id: string, settings: ProviderSettings): Promise<void>;
   listProviderModels(id: string, overrides?: { baseUrl?: string; apiKey?: string }): Promise<string[]>;
+  reloadMcp(): Promise<McpServerStatus[]>;
 
   sessions: {
     list(limit?: number): Promise<Session[]>;

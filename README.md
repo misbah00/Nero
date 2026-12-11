@@ -31,6 +31,7 @@ Nero is an open-source TypeScript monorepo with one shared core engine that powe
 - **Cross-session memory.** Durable facts, preferences, project decisions, goals and episodes are stored in SQLite with FTS5 keyword search and optional embeddings-based semantic retrieval.
 - **Dynamic user model.** Nero maintains a structured profile of you in SQLite and mirrors it to `USER.md`, injecting the relevant parts into every run.
 - **Autonomous skills.** After reusable multi-step work, Nero can write a Markdown `SKILL.md` guide to `~/.nero/skills/` and load matching skills automatically next time.
+- **MCP-native tools.** Connect stdio or HTTP/SSE Model Context Protocol servers and Nero discovers their tools, refreshes them live, and routes mutating calls through approvals.
 - **Natural-language cron.** “Every weekday at 8:30, summarize my open TODOs” becomes a persistent scheduled job delivered to the desktop, Telegram, Discord, a webhook, or the log.
 - **Model agnostic.** OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama, LM Studio and any OpenAI-compatible endpoint. Switch with `/model provider/model`.
 - **Local-first and small.** SQLite and Markdown on disk, no external database, no native build step. Runs comfortably on a 1 GB VPS.
@@ -98,6 +99,7 @@ Inside the TUI:
 | `/pin <name>`, `/unpin <name>` | Pin/unpin a skill to the current session |
 | `/schedule <request>` | Create a schedule from natural language |
 | `/schedules`, `/unschedule <id>` | List and delete schedules |
+| `/mcp [tools\|reload]` | Inspect MCP servers/tools or reconnect them |
 | `/status` | Engine, model, mode and storage status |
 | `/init` | Create a `NERO.md` project template |
 | `/clear`, `/quit` | Clear the transcript, exit |
@@ -203,6 +205,49 @@ nero skills refresh        # re-index the skills directory
 ```
 
 Skills are plain files: edit them by hand, commit them, or share them. Importing a directory tree keeps every `SKILL.md` it finds; front matter is respected and an `origin` field records where the skill came from. Disable auto-creation with `NERO_AUTO_SKILLS=false`.
+
+## MCP servers
+
+Nero is a Model Context Protocol **client**. Add stdio servers (local processes) or remote HTTP/SSE endpoints; on boot Nero connects to each enabled server, discovers its tools and exposes them to the model as `mcp__<server>__<tool>`. Servers that announce tool-list changes are refreshed live.
+
+```bash
+nero mcp add github --command npx --arg -y --arg @modelcontextprotocol/server-github \
+  --env GITHUB_PERSONAL_ACCESS_TOKEN='${GITHUB_TOKEN}'
+nero mcp add internal --url https://mcp.example.com/mcp --header 'Authorization=Bearer ${MCP_TOKEN}'
+nero mcp list                   # connection state, tool counts, errors
+nero mcp tools github           # namespaced tools + read-only/mutating flags
+nero mcp disable github
+nero mcp remove github
+```
+
+Or edit `~/.nero/config.json` directly:
+
+```json
+{
+  "mcp": {
+    "enabled": true,
+    "servers": {
+      "github": {
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-github"],
+        "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}" }
+      },
+      "internal": {
+        "transport": "http",
+        "url": "https://mcp.example.com/mcp",
+        "headers": { "Authorization": "Bearer ${MCP_TOKEN}" }
+      }
+    }
+  }
+}
+```
+
+- `transport` is inferred from `command` (stdio) or `url` (http); set it explicitly to `sse` for older SSE servers. `timeoutMs` defaults to 60 s per request.
+- `${VAR}` placeholders are expanded from the environment and `.env` files. Secrets are redacted in `nero config show`, the desktop renderer and the HTTP API.
+- Tools with `readOnlyHint: true` run without approval. Other tools pause in Plan mode, and tools that are destructive (the MCP default when a server omits annotations) also pause in Build mode. “Allow for session/Always allow here” rules apply to MCP calls too.
+- Server-provided instructions are appended to the system prompt, while tool output is treated as untrusted data.
+- The desktop app shows MCP status under **Settings → MCP servers** with a reload button. In the TUI use `/mcp`, `/mcp tools [server]` and `/mcp reload`.
+- Disable MCP globally with `NERO_MCP_ENABLED=false`. A failing server never blocks Nero from starting; its error is shown in status.
 
 ## Scheduler
 
@@ -331,6 +376,7 @@ Key environment variables (see `.env.example` for all):
 | `NERO_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `NERO_AUTO_MEMORY` | `true` | Extract memories after conversations |
 | `NERO_AUTO_SKILLS` | `true` | Create skills after complex tasks |
+| `NERO_MCP_ENABLED` | `true` | Connect to configured MCP servers |
 | `NERO_API_ENABLED` | `false` | Start the HTTP API |
 | `NERO_API_HOST` / `NERO_API_PORT` | `127.0.0.1` / `8787` | API bind address |
 | `NERO_API_TOKEN` | none | Bearer token; implies API enabled |
@@ -351,7 +397,7 @@ nero doctor
 
 ```
 packages/
-  core/       agent loop, providers, tools, storage, memory, skills, scheduler
+  core/       agent loop, providers, tools, MCP client, storage, memory, skills, scheduler
   cli/        Commander CLI and Ink/React terminal UI
   gateway/    Telegram, Discord, HTTP API, 24/7 scheduler host
   desktop/    Electron main/preload + React renderer (Vite)
@@ -378,7 +424,7 @@ npm run desktop        # Vite + Electron dev
 - Electron 45 + Vite + React + marked + DOMPurify for the desktop app
 - Vitest for unit and integration tests
 
-Tests cover config merging/redaction, SQLite/FTS memory, the engine lifecycle, file tools and sandboxing, providers with mocked streams, and cron helpers.
+Tests cover config merging/redaction, SQLite/FTS memory, the engine lifecycle, file tools and sandboxing, providers with mocked streams, MCP stdio discovery/calls, and cron helpers.
 
 ## Security notes
 
@@ -386,6 +432,7 @@ Tests cover config merging/redaction, SQLite/FTS memory, the engine lifecycle, f
 - Plan mode is enforced inside the tool registry, before any side effect — not just by prompt instructions.
 - File tools are sandboxed to the workspace; paths escaping it are rejected.
 - High-risk shell commands always require approval. Telegram/Discord allow-lists restrict who can talk to the bot.
+- MCP stdio servers are local processes with your OS permissions; only add servers you trust. Remote MCP endpoints receive tool arguments and can return untrusted content.
 - The HTTP API binds to loopback by default. Use a token and TLS if you expose it.
 - Scheduled jobs run with fresh sessions and Plan mode by default.
 

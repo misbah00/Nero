@@ -45,6 +45,8 @@ export interface AgentDependencies {
   onRunComplete?: (completion: RunCompletion) => void;
   /** Snapshot a workspace file before it is mutated (used for run undo). */
   checkpoint?: (absolutePath: string) => Promise<void>;
+  /** Instructions advertised by connected MCP servers. */
+  mcpInstructions?: () => string;
 }
 
 export interface AgentOptions {
@@ -343,6 +345,7 @@ export class Agent {
       projectInstructions,
       toolNames,
       isScheduled: this.isScheduled,
+      mcpInstructions: this.deps.mcpInstructions?.(),
     });
 
     const history = sessionStore.getMessages(newSession.id, 400).map((message) => this.toChatMessage(message));

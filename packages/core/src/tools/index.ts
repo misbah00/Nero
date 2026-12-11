@@ -9,6 +9,7 @@ export * from './types.js';
 export * from './fs-tools.js';
 export * from './shell-tools.js';
 export * from './meta-tools.js';
+export * from './mcp-tools.js';
 export * from './args.js';
 
 export class ToolRegistry {
@@ -16,11 +17,29 @@ export class ToolRegistry {
 
   constructor(tools: Tool[] = createDefaultTools()) {
     for (const tool of tools) {
-      if (this.tools.has(tool.definition.name)) {
+      const existing = this.tools.get(tool.definition.name);
+      if (existing) {
         throw new Error(`Duplicate tool name: ${tool.definition.name}`);
       }
       this.tools.set(tool.definition.name, tool);
     }
+  }
+
+  /** Register a runtime tool; throws if the name is already taken. */
+  add(tool: Tool): void {
+    if (this.tools.has(tool.definition.name)) {
+      throw new Error(`Duplicate tool name: ${tool.definition.name}`);
+    }
+    this.tools.set(tool.definition.name, tool);
+  }
+
+  /** Register or replace a runtime tool (MCP tool lists can change server-side). */
+  set(tool: Tool): void {
+    this.tools.set(tool.definition.name, tool);
+  }
+
+  remove(name: string): boolean {
+    return this.tools.delete(name);
   }
 
   definitions(): ToolDefinition[] {

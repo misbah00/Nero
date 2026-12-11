@@ -37,6 +37,7 @@ export function SettingsView(props: {
   onUpdateGeneral: (patch: GeneralSettingsPatch) => Promise<void>;
   onUpdateProvider: (id: string, settings: ProviderSettings) => Promise<void>;
   onFetchModels: (id: string, overrides: { baseUrl?: string; apiKey?: string }) => Promise<string[]>;
+  onReloadMcp: () => Promise<void>;
 }): React.ReactElement {
   const paths = props.status.paths;
   const rows: Array<{ label: string; value: string }> = [
@@ -186,6 +187,7 @@ export function SettingsView(props: {
           <div><span className="kv-label">Memories</span><span>{props.status.memories}</span></div>
           <div><span className="kv-label">Skills</span><span>{props.status.skills}</span></div>
           <div><span className="kv-label">Schedules</span><span>{props.status.schedules}</span></div>
+          <div><span className="kv-label">MCP servers</span><span>{props.status.mcp.filter((server) => server.state === 'ready').length}/{props.status.mcp.length} ready</span></div>
         </div>
 
         <div className="form-grid" style={{ marginTop: 16 }}>
@@ -319,6 +321,54 @@ export function SettingsView(props: {
             </button>
           </div>
         ) : null}
+      </section>
+
+      <section className="card">
+        <div className="card-title">
+          MCP servers <span className="count">{props.status.mcp.length}</span>
+        </div>
+        <p className="card-note">
+          Model Context Protocol servers add external tools (GitHub, databases, browsers, internal APIs) to Nero. Add servers with{' '}
+          <code>nero mcp add</code> or edit <code>~/.nero/config.json</code>, then reload. Non-read-only tools use the approval flow.
+        </p>
+        {props.status.mcp.length === 0 ? (
+          <div className="empty-note">No MCP servers configured. Try `nero mcp add filesystem --command npx --arg -y --arg @modelcontextprotocol/server-filesystem --arg .`</div>
+        ) : (
+          <ul className="list">
+            {props.status.mcp.map((server) => (
+              <li key={server.name} className="list-item">
+                <span className={`tag mcp-${server.state}`}>{server.state}</span>
+                <div className="list-main">
+                  <div>{server.name}</div>
+                  <div className="list-meta">
+                    {server.transport} · {server.toolCount} tool{server.toolCount === 1 ? '' : 's'}
+                    {server.tools.length > 0 ? ` · ${server.tools.join(', ')}` : ''}
+                  </div>
+                  {server.error ? <div className="list-meta danger-text">{server.error}</div> : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="form-row end">
+          <button
+            className="button small ghost"
+            disabled={busyId === '__mcp__'}
+            onClick={async () => {
+              setBusyId('__mcp__');
+              try {
+                await props.onReloadMcp();
+                setNotice('MCP servers reloaded.');
+              } catch (error) {
+                setNotice(error instanceof Error ? error.message : String(error));
+              } finally {
+                setBusyId('');
+              }
+            }}
+          >
+            {busyId === '__mcp__' ? 'Reloading…' : 'Reload MCP servers'}
+          </button>
+        </div>
       </section>
 
       <section className="card">

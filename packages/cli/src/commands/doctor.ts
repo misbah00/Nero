@@ -99,6 +99,17 @@ export function registerDoctor(program: Command): void {
           status: 'ok',
           detail: `${skills.list().length} installed`,
         });
+        const mcpServers = engine.getStatus().mcp;
+        const mcpReady = mcpServers.filter((server) => server.state === 'ready').length;
+        const mcpFailures = mcpServers.filter((server) => server.state === 'error');
+        checks.push({
+          name: 'MCP',
+          status: mcpFailures.length > 0 ? 'warn' : 'ok',
+          detail:
+            mcpServers.length === 0
+              ? 'no servers configured'
+              : `${mcpReady}/${mcpServers.length} ready${mcpFailures.length ? ` · ${mcpFailures.map((server) => server.name).join(', ')} failed` : ''}`,
+        });
         checks.push({
           name: 'Schedules',
           status: config.scheduler.enabled ? 'ok' : 'warn',

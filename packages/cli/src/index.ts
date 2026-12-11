@@ -12,6 +12,7 @@ import { registerConfig } from './commands/config.js';
 import { registerDoctor } from './commands/doctor.js';
 import { registerInit } from './commands/init.js';
 import { registerGateway } from './commands/gateway.js';
+import { registerMcp } from './commands/mcp.js';
 
 async function main(): Promise<void> {
   const program = new Command();
@@ -31,6 +32,7 @@ async function main(): Promise<void> {
   registerMemory(program);
   registerSkills(program);
   registerSchedule(program);
+  registerMcp(program);
   registerConfig(program);
   registerDoctor(program);
   registerInit(program);

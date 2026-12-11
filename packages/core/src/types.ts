@@ -134,6 +134,55 @@ export interface GatewaySettings {
   api: ApiSettings;
 }
 
+/** How Nero reaches an MCP server. Inferred from command/url when omitted. */
+export type McpTransport = 'stdio' | 'http' | 'sse';
+
+export interface McpServerSettings {
+  /** Defaults to true; a server can be kept in config while switched off. */
+  enabled?: boolean;
+  transport?: McpTransport;
+  /** stdio transport: executable and arguments. `${ENV_VAR}` values are expanded. */
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  cwd?: string;
+  /** http/sse transport endpoint. */
+  url?: string;
+  headers?: Record<string, string>;
+  /** Per-request timeout in milliseconds. Defaults to 60 seconds. */
+  timeoutMs?: number;
+}
+
+export interface McpSettings {
+  enabled: boolean;
+  servers: Record<string, McpServerSettings>;
+}
+
+export type McpServerState = 'disabled' | 'connecting' | 'ready' | 'error';
+
+export interface McpServerStatus {
+  name: string;
+  transport: McpTransport;
+  state: McpServerState;
+  toolCount: number;
+  tools: string[];
+  error?: string;
+}
+
+export interface McpToolInfo {
+  server: string;
+  name: string;
+  /** Namespaced tool name exposed to the model, e.g. `mcp__github__search_repositories`. */
+  exposedName: string;
+  description: string;
+  readOnly: boolean;
+  destructive: boolean;
+}
+
+export interface McpToolDescriptor extends McpToolInfo {
+  definition: ToolDefinition;
+}
+
 export interface NeroConfig {
   version: 1;
   defaultModel: string;
@@ -148,6 +197,7 @@ export interface NeroConfig {
   skills: SkillSettings;
   scheduler: SchedulerSettings;
   gateway: GatewaySettings;
+  mcp: McpSettings;
   ui: {
     showReasoning: boolean;
     timestamps: boolean;
@@ -162,7 +212,7 @@ export interface SourceInfo {
   userName?: string;
 }
 
-export type ApprovalAction = 'write' | 'command' | 'schedule' | 'skill' | 'network';
+export type ApprovalAction = 'write' | 'command' | 'schedule' | 'skill' | 'network' | 'mcp';
 
 export type ApprovalScope = 'once' | 'session' | 'project';
 

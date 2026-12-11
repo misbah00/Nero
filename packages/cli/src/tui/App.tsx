@@ -56,6 +56,7 @@ const COMMANDS: Array<{ name: string; description: string }> = [
   { name: '/unpin', description: 'unpin a skill from this session' },
   { name: '/schedule', description: 'create a scheduled task in natural language' },
   { name: '/schedules', description: 'list scheduled tasks' },
+  { name: '/mcp', description: 'show MCP servers and tools' },
   { name: '/status', description: 'show engine status' },
   { name: '/init', description: 'create NERO.md project instructions' },
   { name: '/clear', description: 'clear the transcript view' },
@@ -637,6 +638,59 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
         addItem({ type: 'notice', text: removed ? `Removed schedule ${rest}.` : `No schedule ${rest}.` });
         return;
       }
+      case '/mcp': {
+        const [sub, ...subRest] = rest.split(/\s+/).filter(Boolean);
+        if (sub === 'reload') {
+          await withBusy(async () => {
+            const statuses = await engine.reloadMcp();
+            addItem({
+              type: 'notice',
+              text: statuses.length === 0 ? 'No MCP servers configured.' : `Reloaded ${statuses.length} MCP server(s).`,
+            });
+          });
+          return;
+        }
+        if (sub === 'tools') {
+          const server = subRest.join(' ');
+          const tools = engine.listMcpTools().filter((tool) => !server || tool.server === server);
+          addItem({
+            type: 'notice',
+            text:
+              tools.length === 0
+                ? server
+                  ? `No MCP tools from "${server}".`
+                  : 'No MCP tools available.'
+                : [
+                    server ? `MCP tools from ${server}:` : 'MCP tools:',
+                    ...tools.map(
+                      (tool) =>
+                        `  ${tool.exposedName}  ${tool.readOnly ? 'read-only' : tool.destructive ? 'destructive' : 'mutating'}\n    ${tool.description.split('\n')[0]}`,
+                    ),
+                    '',
+                    'Add or edit servers with `nero mcp add`, then /mcp reload.',
+                  ].join('\n'),
+          });
+          return;
+        }
+        const statuses = engine.listMcpServers();
+        addItem({
+          type: 'notice',
+          text:
+            statuses.length === 0
+              ? 'No MCP servers configured. Add one with `nero mcp add <name> --command <executable>`.'
+              : [
+                  'MCP servers:',
+                  ...statuses.map((status) => {
+                    const mark = status.state === 'ready' ? '●' : status.state === 'error' ? '✖' : status.state === 'connecting' ? '◐' : '○';
+                    const line = `  ${mark} ${status.name}  ${status.transport}  ${status.state}  ${status.toolCount} tool(s)`;
+                    return status.error ? `${line}\n    ${status.error}` : line;
+                  }),
+                  '',
+                  '/mcp tools [server] · /mcp reload · manage with `nero mcp`',
+                ].join('\n'),
+        });
+        return;
+      }
       case '/status': {
         const status = engine.getStatus();
         addItem({
@@ -646,6 +700,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             `Home: ${status.home}`,
             `Workspace: ${status.workspace}`,
             `Sessions: ${status.sessions} · memories: ${status.memories} · skills: ${status.skills} · schedules: ${status.schedules}`,
+            `MCP: ${status.mcp.filter((server) => server.state === 'ready').length}/${status.mcp.length} server(s) ready`,
             `Providers: ${status.providers.filter((provider) => provider.configured).map((provider) => provider.id).join(', ') || 'none configured'}`,
           ].join('\n'),
         });

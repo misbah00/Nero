@@ -813,6 +813,11 @@ export function App(): React.ReactElement {
               onFetchModels={async (id, overrides) => {
                 return window.nero.listProviderModels(id, overrides);
               }}
+              onReloadMcp={async () => {
+                await window.nero.reloadMcp();
+                await refreshStatus();
+                toast('MCP servers reloaded.');
+              }}
             />
           ) : null}
         </div>

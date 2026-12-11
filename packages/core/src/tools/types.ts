@@ -53,8 +53,15 @@ export async function requireApproval(
   context: ToolContext,
   request: Omit<ApprovalRequest, 'id'>,
 ): Promise<void> {
-  if (context.mode === 'build' && request.action !== 'command') return;
-  if (context.mode === 'build' && request.action === 'command' && request.risk !== 'high') return;
+  if (context.mode === 'build') {
+    if (request.action === 'command' && request.risk === 'high') {
+      // high-risk shell commands still need a human.
+    } else if (request.action === 'mcp' && request.risk === 'high') {
+      // MCP tools marked destructive still need a human.
+    } else {
+      return;
+    }
+  }
 
   const fullRequest: ApprovalRequest = { id: newId(), ...request };
   const decision = await context.approve(fullRequest);
