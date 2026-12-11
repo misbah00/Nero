@@ -18,6 +18,20 @@ const SUGGESTIONS = [
   },
 ];
 
+const COMMANDS: Array<{ name: string; description: string }> = [
+  { name: '/new', description: 'Start a new conversation' },
+  { name: '/plan', description: 'Switch to Plan mode (read-only until approved)' },
+  { name: '/build', description: 'Switch to Build mode (full autonomy)' },
+  { name: '/skills', description: 'Open the Skills manager' },
+  { name: '/memory', description: 'Open the Memory explorer' },
+  { name: '/schedules', description: 'Open scheduled tasks' },
+  { name: '/settings', description: 'Open settings' },
+  { name: '/model', description: 'Set model, e.g. /model 9router/auto' },
+  { name: '/pin', description: 'Pin a skill to this session, e.g. /pin Deploy to Fly' },
+  { name: '/unpin', description: 'Unpin a skill from this session' },
+  { name: '/help', description: 'Show available commands' },
+];
+
 function ToolCard({ message }: { message: UiMessage }): React.ReactElement {
   const preview = message.content.split('\n')[0]?.slice(0, 140) ?? '';
   const output = message.content.length > 14_000 ? `${message.content.slice(0, 14_000)}\n… truncated in UI` : message.content;
@@ -55,6 +69,37 @@ function MessageItem({ message }: { message: UiMessage }): React.ReactElement {
       </div>
     );
   }
+  if (message.role === 'reasoning') {
+    return (
+      <div className="message assistant">
+        <div className="avatar nero-avatar thinking">✳</div>
+        <div className="assistant-body">
+          <details className="reasoning-card" open={Boolean(message.streaming)}>
+            <summary>
+              Thinking{message.streaming ? '…' : ''}
+              <span className="reasoning-hint">{message.streaming ? 'live' : 'click to expand'}</span>
+            </summary>
+            <div className="reasoning-body">{message.content}</div>
+          </details>
+        </div>
+      </div>
+    );
+  }
+  if (message.role === 'plan') {
+    const steps = message.content.split('\n').filter(Boolean);
+    return (
+      <div className="message plan-message">
+        <div className="plan-card">
+          <div className="plan-card-title">Plan</div>
+          <ol className="plan-steps">
+            {steps.map((step, index) => (
+              <li key={index}>{step.replace(/^\d+\.\s*/, '')}</li>
+            ))}
+          </ol>
+        </div>
+      </div>
+    );
+  }
   if (message.role === 'tool') {
     return (
       <div className="message tool">
@@ -76,10 +121,12 @@ export function ChatView(props: {
   mode: Mode;
   onSend: (value: string) => void;
   onStop: () => void;
+  onCommand: (value: string) => void;
   sessionId?: string;
   hasSession: boolean;
 }): React.ReactElement {
   const [input, setInput] = useState('');
+  const [highlight, setHighlight] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -90,11 +137,37 @@ export function ChatView(props: {
     textareaRef.current?.focus();
   }, []);
 
+  const paletteOpen = input.startsWith('/') && !input.includes('\n');
+  const commandQuery = input.split(/\s+/)[0]?.toLowerCase() ?? '';
+  const matches = paletteOpen
+    ? COMMANDS.filter((command) => command.name.startsWith(commandQuery) || commandQuery === '/')
+    : [];
+  const activeIndex = Math.min(highlight, Math.max(matches.length - 1, 0));
+
+  useEffect(() => {
+    setHighlight(0);
+  }, [input]);
+
   function submit(): void {
     const value = input.trim();
     if (!value || props.busy) return;
     setInput('');
+    if (value.startsWith('/')) {
+      props.onCommand(value);
+      return;
+    }
     props.onSend(value);
+  }
+
+  function applyCommand(): void {
+    const chosen = matches[activeIndex];
+    if (!chosen) return;
+    if (input.trim() === chosen.name) {
+      setInput('');
+      props.onCommand(chosen.name);
+    } else {
+      setInput(`${chosen.name} `);
+    }
   }
 
   return (
@@ -130,15 +203,66 @@ export function ChatView(props: {
       )}
 
       <div className={`composer ${props.busy ? 'busy' : ''}`}>
+        {matches.length > 0 ? (
+          <div className="command-palette">
+            {matches.map((command, index) => (
+              <button
+                key={command.name}
+                className={`command-item ${index === activeIndex ? 'active' : ''}`}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  setInput(command.name === '/model' || command.name === '/pin' || command.name === '/unpin' ? `${command.name} ` : command.name);
+                }}
+                onClick={() => {
+                  if (command.name === '/model' || command.name === '/pin' || command.name === '/unpin') return;
+                  setInput('');
+                  props.onCommand(command.name);
+                }}
+              >
+                <span className="command-name">{command.name}</span>
+                <span className="command-desc">{command.description}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
         <textarea
           ref={textareaRef}
           value={input}
           rows={1}
-          placeholder={props.busy ? 'Nero is working…' : 'Ask Nero to build, fix, explain or schedule something…'}
+          placeholder={props.busy ? 'Nero is working…' : 'Ask Nero to build, fix, explain or schedule something… (type / for commands)'}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={(event) => {
+            if (event.key === 'ArrowDown' && matches.length > 0) {
+              event.preventDefault();
+              setHighlight((value) => (value + 1) % matches.length);
+              return;
+            }
+            if (event.key === 'ArrowUp' && matches.length > 0) {
+              event.preventDefault();
+              setHighlight((value) => (value - 1 + matches.length) % matches.length);
+              return;
+            }
+            if (event.key === 'Escape' && matches.length > 0) {
+              event.preventDefault();
+              setInput('');
+              return;
+            }
+            if (event.key === 'Tab' && matches.length > 0) {
+              event.preventDefault();
+              applyCommand();
+              return;
+            }
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
+              if (matches.length > 0 && input.trim() === matches[activeIndex]?.name) {
+                setInput('');
+                props.onCommand(matches[activeIndex]!.name);
+                return;
+              }
+              if (matches.length > 0 && !input.includes(' ')) {
+                applyCommand();
+                return;
+              }
               submit();
             }
           }}

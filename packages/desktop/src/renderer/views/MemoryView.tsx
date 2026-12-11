@@ -9,6 +9,8 @@ function formatDate(iso: string): string {
 
 export function MemoryView({ onChanged }: { onChanged: () => void }): React.ReactElement {
   const [entries, setEntries] = useState<MemoryEntry[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
+  const [activeTag, setActiveTag] = useState('');
   const [userText, setUserText] = useState('');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<MemoryKind | ''>('');
@@ -16,21 +18,26 @@ export function MemoryView({ onChanged }: { onChanged: () => void }): React.Reac
   const [error, setError] = useState<string | null>(null);
   const [content, setContent] = useState('');
   const [newKind, setNewKind] = useState<MemoryKind>('fact');
-  const [tags, setTags] = useState('');
+  const [tagsInput, setTagsInput] = useState('');
   const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState('');
+  const [editContent, setEditContent] = useState('');
+  const [editTags, setEditTags] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [list, model] = await Promise.all([
+      const [list, model, allTags] = await Promise.all([
         query.trim()
           ? window.nero.memory.search(query.trim(), 50)
           : window.nero.memory.list({ limit: 100, kind: kind || undefined }),
         window.nero.memory.userModelText(),
+        window.nero.memory.getTags(),
       ]);
       setEntries(list);
       setUserText(model);
+      setTags(allTags);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -49,10 +56,10 @@ export function MemoryView({ onChanged }: { onChanged: () => void }): React.Reac
     try {
       await window.nero.memory.add(content.trim(), {
         kind: newKind,
-        tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean),
+        tags: tagsInput.split(',').map((tag) => tag.trim()).filter(Boolean),
       });
       setContent('');
-      setTags('');
+      setTagsInput('');
       await load();
       onChanged();
     } catch (caught) {
@@ -61,6 +68,33 @@ export function MemoryView({ onChanged }: { onChanged: () => void }): React.Reac
       setSaving(false);
     }
   }
+
+  function startEdit(entry: MemoryEntry): void {
+    setEditingId(entry.id);
+    setEditContent(entry.content);
+    setEditTags(entry.tags.join(', '));
+  }
+
+  async function saveEdit(entry: MemoryEntry): Promise<void> {
+    if (!editContent.trim()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await window.nero.memory.update(entry.id, {
+        content: editContent.trim(),
+        tags: editTags.split(',').map((tag) => tag.trim()).filter(Boolean),
+      });
+      setEditingId('');
+      await load();
+      onChanged();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const visible = activeTag ? entries.filter((entry) => entry.tags.includes(activeTag)) : entries;
 
   async function remove(entry: MemoryEntry): Promise<void> {
     await window.nero.memory.delete(entry.id);
@@ -101,7 +135,7 @@ export function MemoryView({ onChanged }: { onChanged: () => void }): React.Reac
           </label>
           <label>
             Tags
-            <input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="typescript, workflow" />
+            <input value={tagsInput} onChange={(event) => setTagsInput(event.target.value)} placeholder="typescript, workflow" />
           </label>
           <button className="button primary" onClick={() => void add()} disabled={saving || !content.trim()}>
             {saving ? 'Saving…' : 'Remember'}
@@ -129,27 +163,75 @@ export function MemoryView({ onChanged }: { onChanged: () => void }): React.Reac
             {loading ? 'Searching…' : 'Refresh'}
           </button>
         </div>
+        {tags.length > 0 ? (
+          <div className="tag-cloud">
+            <button className={`chip ${activeTag ? '' : 'active'}`} onClick={() => setActiveTag('')}>
+              all
+            </button>
+            {tags.slice(0, 40).map((tag) => (
+              <button
+                key={tag}
+                className={`chip ${activeTag === tag ? 'active' : ''}`}
+                onClick={() => setActiveTag(activeTag === tag ? '' : tag)}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </section>
 
       <section className="card">
         <div className="card-title">
-          {query ? `Results for “${query}”` : 'Stored memories'} <span className="count">{entries.length}</span>
+          {query ? `Results for “${query}”` : activeTag ? `Memories tagged “${activeTag}”` : 'Stored memories'}{' '}
+          <span className="count">{visible.length}</span>
         </div>
-        {entries.length === 0 && !loading ? (
+        {visible.length === 0 && !loading ? (
           <div className="empty-note">Nothing here yet. Nero learns automatically from conversations.</div>
         ) : (
           <ul className="list">
-            {entries.map((entry) => (
-              <li key={entry.id} className="list-item">
+            {visible.map((entry) => (
+              <li key={entry.id} className="list-item memory-item">
                 <span className={`tag kind-${entry.kind}`}>{entry.kind}</span>
                 <div className="list-main">
-                  <div>{entry.content}</div>
-                  <div className="list-meta">
-                    {entry.tags.length ? `tags: ${entry.tags.join(', ')} · ` : ''}
-                    {formatDate(entry.createdAt)}
-                    {typeof entry.score === 'number' ? ` · score ${entry.score.toFixed(2)}` : ''}
-                  </div>
+                  {editingId === entry.id ? (
+                    <div className="memory-edit">
+                      <textarea
+                        className="input-area"
+                        rows={3}
+                        value={editContent}
+                        onChange={(event) => setEditContent(event.target.value)}
+                      />
+                      <input
+                        value={editTags}
+                        onChange={(event) => setEditTags(event.target.value)}
+                        placeholder="tags, comma separated"
+                      />
+                      <div className="form-row end">
+                        <button className="button small ghost" onClick={() => setEditingId('')}>
+                          Cancel
+                        </button>
+                        <button className="button small primary" disabled={saving} onClick={() => void saveEdit(entry)}>
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div>{entry.content}</div>
+                      <div className="list-meta">
+                        {entry.tags.length ? `tags: ${entry.tags.join(', ')} · ` : ''}
+                        {formatDate(entry.createdAt)}
+                        {typeof entry.score === 'number' ? ` · score ${entry.score.toFixed(2)}` : ''}
+                      </div>
+                    </>
+                  )}
                 </div>
+                {editingId === entry.id ? null : (
+                  <button className="icon-button" title="Edit memory" onClick={() => startEdit(entry)}>
+                    ✎
+                  </button>
+                )}
                 <button className="icon-button danger" title="Delete memory" onClick={() => void remove(entry)}>
                   ×
                 </button>

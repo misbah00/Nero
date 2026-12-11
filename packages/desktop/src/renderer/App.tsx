@@ -12,6 +12,7 @@ import type {
 import type { ApprovalEnvelope, ChatEventEnvelope, ProviderList } from '../shared/ipc';
 import { Sidebar, type View } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
+import { ContextPanel } from './components/ContextPanel';
 import { ChatView } from './views/ChatView';
 import { MemoryView } from './views/MemoryView';
 import { SkillsView } from './views/SkillsView';
@@ -21,7 +22,7 @@ import { ApprovalModal } from './components/ApprovalModal';
 
 export interface UiMessage {
   id: string;
-  role: 'user' | 'assistant' | 'tool' | 'notice' | 'error';
+  role: 'user' | 'assistant' | 'tool' | 'notice' | 'error' | 'reasoning' | 'plan';
   content: string;
   name?: string;
   args?: string;
@@ -42,6 +43,14 @@ function mapStoredMessages(messages: StoredMessage[]): UiMessage[] {
     if (message.role === 'user') {
       items.push({ id: message.id, role: 'user', content: message.content, createdAt: message.createdAt });
     } else if (message.role === 'assistant') {
+      if (message.reasoning?.trim()) {
+        items.push({
+          id: `${message.id}-reasoning`,
+          role: 'reasoning',
+          content: message.reasoning,
+          createdAt: message.createdAt,
+        });
+      }
       if (message.content.trim()) {
         items.push({ id: message.id, role: 'assistant', content: message.content, createdAt: message.createdAt });
       }
@@ -102,6 +111,7 @@ export function App(): React.ReactElement {
   const busyRef = useRef(false);
   const activeRequestRef = useRef<string | null>(null);
   const streamingIdRef = useRef<string | null>(null);
+  const reasoningIdRef = useRef<string | null>(null);
   const hadAssistantTextRef = useRef(false);
   const messageCounter = useRef(0);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -144,6 +154,7 @@ export function App(): React.ReactElement {
         setBusy(false);
         activeRequestRef.current = null;
         streamingIdRef.current = null;
+        reasoningIdRef.current = null;
       }
       const loaded = await window.nero.sessions.messages(session.id, 500);
       currentSessionRef.current = loaded.session;
@@ -164,6 +175,7 @@ export function App(): React.ReactElement {
       setBusy(false);
       activeRequestRef.current = null;
       streamingIdRef.current = null;
+      reasoningIdRef.current = null;
     }
     const session = await window.nero.sessions.create({ mode: modeRef.current });
     currentSessionRef.current = session;
@@ -256,6 +268,15 @@ export function App(): React.ReactElement {
           break;
         case 'text-delta': {
           hadAssistantTextRef.current = true;
+          if (reasoningIdRef.current) {
+            const reasoningId = reasoningIdRef.current;
+            reasoningIdRef.current = null;
+            setMessages((previous) =>
+              previous.map((message) =>
+                message.id === reasoningId ? { ...message, streaming: false } : message,
+              ),
+            );
+          }
           setMessages((previous) => {
             let streamingId = streamingIdRef.current;
             if (!streamingId) {
@@ -279,10 +300,48 @@ export function App(): React.ReactElement {
           });
           break;
         }
-        case 'reasoning-delta':
+        case 'reasoning-delta': {
+          setMessages((previous) => {
+            let reasoningId = reasoningIdRef.current;
+            if (!reasoningId) {
+              messageCounter.current += 1;
+              reasoningId = `reasoning-${messageCounter.current}`;
+              reasoningIdRef.current = reasoningId;
+              return [
+                ...previous,
+                {
+                  id: reasoningId,
+                  role: 'reasoning' as const,
+                  content: event.text,
+                  streaming: true,
+                  createdAt: new Date().toISOString(),
+                },
+              ];
+            }
+            return previous.map((message) =>
+              message.id === reasoningId ? { ...message, content: message.content + event.text } : message,
+            );
+          });
           break;
+        }
+        case 'plan': {
+          const steps = event.steps.length
+            ? event.steps.map((step, index) => `${index + 1}. ${step}`).join('\n')
+            : 'No explicit plan was produced.';
+          setMessages((previous) => [
+            ...previous,
+            {
+              id: `plan-${Date.now()}`,
+              role: 'plan' as const,
+              content: steps,
+              createdAt: new Date().toISOString(),
+            },
+          ]);
+          break;
+        }
         case 'tool-start': {
           streamingIdRef.current = null;
+          reasoningIdRef.current = null;
           setMessages((previous) => [
             ...previous.map((message) => (message.streaming ? { ...message, streaming: false } : message)),
             {
@@ -336,6 +395,7 @@ export function App(): React.ReactElement {
           setBusy(false);
           activeRequestRef.current = null;
           streamingIdRef.current = null;
+          reasoningIdRef.current = null;
           hadAssistantTextRef.current = false;
           void refreshSessions();
           void refreshStatus();
@@ -349,6 +409,7 @@ export function App(): React.ReactElement {
           setBusy(false);
           activeRequestRef.current = null;
           streamingIdRef.current = null;
+          reasoningIdRef.current = null;
           hadAssistantTextRef.current = false;
           void refreshSessions();
           break;
@@ -388,6 +449,7 @@ export function App(): React.ReactElement {
         const requestId = crypto.randomUUID();
         activeRequestRef.current = requestId;
         streamingIdRef.current = null;
+        reasoningIdRef.current = null;
         hadAssistantTextRef.current = false;
         setBusy(true);
         setUsage(null);
@@ -426,6 +488,7 @@ export function App(): React.ReactElement {
     await window.nero.chat.cancel(requestId);
     setBusy(false);
     streamingIdRef.current = null;
+    reasoningIdRef.current = null;
     hadAssistantTextRef.current = false;
     activeRequestRef.current = null;
   }, [setBusy]);
@@ -459,6 +522,115 @@ export function App(): React.ReactElement {
     await window.nero.chat.resolveApproval(approvalId, approved);
     setApprovals((previous) => previous.filter((entry) => entry.approvalId !== approvalId));
   }, []);
+
+  const setSessionSkills = useCallback(
+    async (skillIds: string[]) => {
+      const session = currentSessionRef.current;
+      if (!session) return;
+      await window.nero.sessions.setSkills(session.id, skillIds);
+      const updated = { ...session, skillIds };
+      currentSessionRef.current = updated;
+      setCurrentSession(updated);
+      await refreshSessions();
+    },
+    [refreshSessions],
+  );
+
+  const runCommand = useCallback(
+    async (raw: string): Promise<void> => {
+      const parts = raw.trim().split(/\s+/);
+      const command = parts[0]?.toLowerCase() ?? '';
+      const rest = parts.slice(1).join(' ');
+      switch (command) {
+        case '/new':
+          await newSession();
+          return;
+        case '/plan':
+          await changeMode('plan');
+          toast('Plan mode: writes and commands need approval.');
+          return;
+        case '/build':
+          await changeMode('build');
+          toast('Build mode: full autonomy.');
+          return;
+        case '/skills':
+          setView('skills');
+          return;
+        case '/memory':
+          setView('memory');
+          return;
+        case '/schedules':
+          setView('schedules');
+          return;
+        case '/settings':
+          setView('settings');
+          return;
+        case '/model':
+          if (!rest) {
+            toast('Usage: /model provider/model');
+            return;
+          }
+          try {
+            await changeModel(rest);
+            toast(`Model set to ${rest}.`);
+          } catch (error) {
+            toast(error instanceof Error ? error.message : String(error));
+          }
+          return;
+        case '/pin': {
+          if (!rest) {
+            toast('Usage: /pin <skill name>');
+            return;
+          }
+          const skills = await window.nero.skills.list();
+          const match = skills.find(
+            (skill) => skill.name.toLowerCase() === rest.toLowerCase() || skill.id === rest,
+          );
+          if (!match) {
+            toast(`Skill not found: ${rest}`);
+            return;
+          }
+          if (!match.enabled) {
+            toast(`Skill “${match.name}” is disabled. Enable it first.`);
+            return;
+          }
+          const session = currentSessionRef.current;
+          if (!session) {
+            toast('Start a conversation before pinning skills.');
+            return;
+          }
+          const current = session.skillIds ?? [];
+          if (!current.includes(match.id)) await setSessionSkills([...current, match.id]);
+          toast(`Pinned “${match.name}” to this session.`);
+          return;
+        }
+        case '/unpin': {
+          const session = currentSessionRef.current;
+          if (!session) return;
+          const skills = await window.nero.skills.list();
+          const current = session.skillIds ?? [];
+          const match = skills.find(
+            (skill) =>
+              current.includes(skill.id) &&
+              (skill.name.toLowerCase() === rest.toLowerCase() || skill.id === rest),
+          );
+          if (!match) {
+            toast(rest ? `Not pinned: ${rest}` : 'Usage: /unpin <skill name>');
+            return;
+          }
+          await setSessionSkills(current.filter((id) => id !== match.id));
+          toast(`Unpinned “${match.name}”.`);
+          return;
+        }
+        case '/help':
+          toast('Commands: /new /plan /build /skills /memory /schedules /settings /model /pin /unpin');
+          return;
+        default:
+          toast(`Unknown command: ${command}. Type /help.`);
+      }
+    },
+    [changeMode, changeModel, newSession, setSessionSkills, toast],
+  );
 
   if (bootError) {
     return (
@@ -508,18 +680,49 @@ export function App(): React.ReactElement {
         />
         <div className="content" ref={scrollerRef}>
           {view === 'chat' ? (
-            <ChatView
-              messages={messages}
-              busy={busy}
-              mode={mode}
-              onSend={(value) => void send(value)}
-              onStop={() => void stop()}
-              sessionId={currentSession?.id}
-              hasSession={Boolean(currentSession)}
-            />
+            <div className="chat-layout">
+              <ChatView
+                messages={messages}
+                busy={busy}
+                mode={mode}
+                onSend={(value) => void send(value)}
+                onStop={() => void stop()}
+                onCommand={(value) => void runCommand(value)}
+                sessionId={currentSession?.id}
+                hasSession={Boolean(currentSession)}
+              />
+              <ContextPanel
+                session={currentSession}
+                mode={mode}
+                busy={busy}
+                usage={usage}
+                status={status}
+                onUnpin={(skillId) =>
+                  void setSessionSkills((currentSessionRef.current?.skillIds ?? []).filter((id) => id !== skillId))
+                }
+                onOpenSkills={() => setView('skills')}
+              />
+            </div>
           ) : null}
           {view === 'memory' ? <MemoryView onChanged={() => void refreshStatus()} /> : null}
-          {view === 'skills' ? <SkillsView onChanged={() => void refreshStatus()} /> : null}
+          {view === 'skills' ? (
+            <SkillsView
+              onChanged={() => void refreshStatus()}
+              currentSkillIds={currentSession?.skillIds ?? []}
+              onTogglePin={async (skill) => {
+                const current = currentSessionRef.current?.skillIds ?? [];
+                if (!currentSessionRef.current) {
+                  toast('Start a conversation before pinning skills.');
+                  return;
+                }
+                const next = current.includes(skill.id)
+                  ? current.filter((id) => id !== skill.id)
+                  : [...current, skill.id];
+                await setSessionSkills(next);
+                toast(current.includes(skill.id) ? `Unpinned “${skill.name}”.` : `Pinned “${skill.name}”.`);
+              }}
+            />
+          ) : null}
           {view === 'schedules' ? <SchedulesView onChanged={() => void refreshStatus()} /> : null}
           {view === 'settings' ? (
             <SettingsView

@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   title TEXT NOT NULL,
   workspace TEXT NOT NULL,
   mode TEXT NOT NULL DEFAULT 'build',
+  skill_ids TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -66,6 +67,8 @@ CREATE TABLE IF NOT EXISTS skills (
   content TEXT NOT NULL,
   path TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT 'manual',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  origin TEXT,
   embedding TEXT,
   uses INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -122,7 +125,21 @@ export class NeroDatabase {
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec(SCHEMA);
+    this.migrate();
     this.db.exec('PRAGMA user_version = 1;');
+  }
+
+  /** Idempotent column additions for databases created before a feature landed. */
+  private migrate(): void {
+    const addColumn = (table: string, column: string, definition: string) => {
+      const rows = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+      if (!rows.some((row) => row.name === column)) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      }
+    };
+    addColumn('sessions', 'skill_ids', `TEXT NOT NULL DEFAULT '[]'`);
+    addColumn('skills', 'enabled', 'INTEGER NOT NULL DEFAULT 1');
+    addColumn('skills', 'origin', 'TEXT');
   }
 
   private statement(sql: string): StatementSync {

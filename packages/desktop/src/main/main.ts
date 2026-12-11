@@ -28,6 +28,7 @@ import type {
   ChatStartRequest,
   CreateScheduleRequest,
   CreateSkillRequest,
+  SkillImportRequest,
 } from '../shared/ipc';
 
 const isDev = Boolean(process.env.NERO_DEV_SERVER) || !app.isPackaged;
@@ -211,6 +212,9 @@ function registerIpc(): void {
     if (!selected) throw new Error('Invalid mode.');
     ensureEngine().setSessionMode(sessionId, selected);
   });
+  ipcMain.handle(IPC.sessionsSetSkills, (_event, sessionId: string, skillIds: string[]) => {
+    ensureEngine().setSessionSkills(sessionId, skillIds);
+  });
 
   ipcMain.handle(IPC.chatStart, (event: IpcMainInvokeEvent, request: ChatStartRequest) => {
     const current = ensureEngine();
@@ -314,6 +318,10 @@ function registerIpc(): void {
       }),
   );
   ipcMain.handle(IPC.memoryDelete, (_event, id: string) => ensureEngine().deleteMemory(id));
+  ipcMain.handle(IPC.memoryTags, () => ensureEngine().getMemoryTags());
+  ipcMain.handle(IPC.memoryUpdate, (_event, id: string, patch: { content?: string; tags?: string[] }) =>
+    ensureEngine().updateMemory(id, patch),
+  );
   ipcMain.handle(IPC.userModel, () => ensureEngine().getUserModel());
   ipcMain.handle(IPC.userModelText, () => ensureEngine().userModel.renderForPrompt());
   ipcMain.handle(IPC.userModelFact, (_event, text: string) => ensureEngine().rememberUserFact(text));
@@ -328,6 +336,12 @@ function registerIpc(): void {
   );
   ipcMain.handle(IPC.skillsDelete, (_event, name: string) => ensureEngine().deleteSkill(name));
   ipcMain.handle(IPC.skillsRefresh, () => ensureEngine().refreshSkills());
+  ipcMain.handle(IPC.skillsSetEnabled, (_event, name: string, enabled: boolean) =>
+    ensureEngine().setSkillEnabled(name, Boolean(enabled)),
+  );
+  ipcMain.handle(IPC.skillsImport, async (_event, input: SkillImportRequest) =>
+    ensureEngine().importSkills(input),
+  );
 
   ipcMain.handle(IPC.schedulesList, () => ensureEngine().listSchedules());
   ipcMain.handle(IPC.schedulesCreateText, async (_event, text: string) => {

@@ -76,6 +76,10 @@ export interface GeneralSettingsPatch {
   maxSteps?: number;
   showReasoning?: boolean;
   autoCaptureMemory?: boolean;
+  skillsEnabled?: boolean;
+  skillsAutoCreate?: boolean;
+  /** How many relevant skills may be injected per turn (pinned skills always fit). */
+  skillsMaxInjected?: number;
 }
 
 export interface MemorySettings {
@@ -178,6 +182,10 @@ export interface Session {
   createdAt: string;
   updatedAt: string;
   messageCount?: number;
+  /** Skill ids/names pinned to this session; always injected alongside relevant skills. */
+  skillIds?: string[];
+  /** Snippet of the latest message, for session-list previews. */
+  preview?: string;
 }
 
 export interface StoredMessage extends ChatMessage {
@@ -227,7 +235,11 @@ export interface Skill {
   tags: string[];
   content: string;
   path: string;
-  source: 'auto' | 'manual' | 'builtin';
+  source: 'auto' | 'manual' | 'builtin' | 'imported';
+  /** Disabled skills stay installed/listed but are never searched or injected. */
+  enabled: boolean;
+  /** Upstream file path or URL this skill was imported from, when known. */
+  origin?: string;
   uses: number;
   createdAt: string;
   updatedAt: string;

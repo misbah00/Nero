@@ -134,6 +134,26 @@ export class MemoryService {
     return this.store.count();
   }
 
+  async update(id: string, patch: { content?: string; tags?: string[] }): Promise<MemoryEntry> {
+    const entry = this.store.update(id, patch);
+    if (!entry) throw new Error(`Memory not found: ${id}`);
+    if (patch.content !== undefined && this.settings.enabled && this.embedder) {
+      try {
+        const [embedding] = await this.embedder([entry.content]);
+        if (embedding?.length) this.store.setEmbedding(entry.id, embedding);
+      } catch (error) {
+        this.logger.debug('Memory re-embedding failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return entry;
+  }
+
+  async getTags(): Promise<string[]> {
+    return this.store.getTags();
+  }
+
   delete(id: string): boolean {
     return this.store.delete(id);
   }

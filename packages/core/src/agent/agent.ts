@@ -317,12 +317,14 @@ export class Agent {
         });
         return '';
       }),
-      this.deps.skills.injectForPrompt(prompt).catch((error: unknown) => {
-        logger.debug('Skill retrieval failed', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        return '';
-      }),
+      this.deps.skills
+        .injectForPrompt(prompt, this.session.skillIds ?? [])
+        .catch((error: unknown) => {
+          logger.debug('Skill retrieval failed', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+          return '';
+        }),
       readProjectInstructions(this.session.workspace),
     ]);
 

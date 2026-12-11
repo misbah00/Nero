@@ -196,6 +196,47 @@ export class MemoryStore {
     );
   }
 
+  update(id: string, patch: { content?: string; tags?: string[] }): MemoryEntry | undefined {
+    const existing = this.get(id);
+    if (!existing) return undefined;
+    const content = patch.content !== undefined ? patch.content.trim() : existing.content;
+    const tags = patch.tags !== undefined ? patch.tags : existing.tags;
+    this.db.transaction(() => {
+      this.db.run(
+        'UPDATE memories SET content = ?, tags = ? WHERE id = ?',
+        content,
+        JSON.stringify(tags),
+        id,
+      );
+      this.db.run('DELETE FROM memories_fts WHERE memory_id = ?', id);
+      this.db.run(
+        'INSERT INTO memories_fts (memory_id, content, tags) VALUES (?, ?, ?)',
+        id,
+        content,
+        tags.join(' '),
+      );
+    });
+    return this.get(id);
+  }
+
+  getTags(): string[] {
+    const rows = this.db.all<{ tags: string }>('SELECT tags FROM memories');
+    const tagSet = new Set<string>();
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.tags) as unknown;
+        if (Array.isArray(parsed)) {
+          for (const t of parsed) {
+            if (typeof t === 'string' && t.trim()) tagSet.add(t.trim());
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return [...tagSet].sort();
+  }
+
   delete(id: string): boolean {
     return this.db.transaction(() => {
       this.db.run('DELETE FROM memories_fts WHERE memory_id = ?', id);

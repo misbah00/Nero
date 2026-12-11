@@ -33,7 +33,7 @@ import { ScheduleStore } from '../storage/schedules.js';
 import { MemoryService } from '../memory/memory-service.js';
 import { UserModelService } from '../memory/user-model-service.js';
 import { LearningService } from '../memory/learning.js';
-import { SkillsService } from '../skills/skills-service.js';
+import { SkillsService, type ImportSkillsInput } from '../skills/skills-service.js';
 import { Agent, type RunCompletion } from '../agent/agent.js';
 import { ToolRegistry } from '../tools/index.js';
 import {
@@ -303,7 +303,31 @@ export class NeroEngine {
     this.config.maxSteps = patch.maxSteps ?? this.config.maxSteps;
     this.config.ui.showReasoning = patch.showReasoning ?? this.config.ui.showReasoning;
     this.config.memory.autoCapture = patch.autoCaptureMemory ?? this.config.memory.autoCapture;
-    persistConfigPatch(this.paths, patch);
+    this.config.skills.enabled = patch.skillsEnabled ?? this.config.skills.enabled;
+    this.config.skills.autoCreate = patch.skillsAutoCreate ?? this.config.skills.autoCreate;
+    if (patch.skillsMaxInjected !== undefined) {
+      this.config.skills.maxInjected = Math.min(Math.max(Math.round(patch.skillsMaxInjected), 0), 20);
+    }
+    const persisted: Record<string, unknown> = {};
+    if (patch.mode !== undefined) persisted.mode = this.config.mode;
+    if (patch.temperature !== undefined) persisted.temperature = this.config.temperature;
+    if (patch.maxTokens !== undefined) persisted.maxTokens = this.config.maxTokens;
+    if (patch.maxSteps !== undefined) persisted.maxSteps = this.config.maxSteps;
+    if (patch.showReasoning !== undefined) persisted.ui = { showReasoning: this.config.ui.showReasoning };
+    if (patch.autoCaptureMemory !== undefined) persisted.memory = { autoCapture: this.config.memory.autoCapture };
+    if (
+      patch.skillsEnabled !== undefined ||
+      patch.skillsAutoCreate !== undefined ||
+      patch.skillsMaxInjected !== undefined
+    ) {
+      persisted.skills = {
+        ...(persisted.skills as Record<string, unknown> | undefined),
+        enabled: this.config.skills.enabled,
+        autoCreate: this.config.skills.autoCreate,
+        maxInjected: this.config.skills.maxInjected,
+      };
+    }
+    if (Object.keys(persisted).length > 0) persistConfigPatch(this.paths, persisted);
   }
 
   updateProviderSettings(id: string, settings: ProviderSettings): void {
@@ -358,6 +382,10 @@ export class NeroEngine {
 
   setSessionMode(sessionId: string, mode: Mode): void {
     this.sessions.update(sessionId, { mode });
+  }
+
+  setSessionSkills(sessionId: string, skillIds: string[]): void {
+    this.sessions.update(sessionId, { skillIds });
   }
 
   deleteSession(sessionId: string): void {
@@ -468,7 +496,15 @@ export class NeroEngine {
     return this.userModel.rememberFact(text);
   }
 
-  // ── Skills ──────────────────────────────────────────────────────────────
+  // ── Memory ──────────────────────────────────────────────────────────────
+
+  async getMemoryTags(): Promise<string[]> {
+    return this.memory.getTags();
+  }
+
+  async updateMemory(id: string, patch: { content?: string; tags?: string[] }): Promise<MemoryEntry> {
+    return this.memory.update(id, patch);
+  }
 
   async refreshSkills(): Promise<{ found: number; indexed: number }> {
     return this.skills.refresh();
@@ -498,6 +534,16 @@ export class NeroEngine {
 
   async deleteSkill(nameOrId: string): Promise<boolean> {
     return this.skills.delete(nameOrId);
+  }
+
+  setSkillEnabled(nameOrId: string, enabled: boolean): Skill | undefined {
+    return this.skills.setEnabled(nameOrId, enabled);
+  }
+
+  async importSkills(input: ImportSkillsInput): Promise<Skill[]> {
+    const imported = await this.skills.importSkills(input);
+    this.logger.info('Imported skills', { count: imported.length, source: input.url ?? input.dir ?? input.file });
+    return imported;
   }
 
   // ── Schedules ───────────────────────────────────────────────────────────

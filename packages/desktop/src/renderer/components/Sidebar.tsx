@@ -24,6 +24,27 @@ function relativeTime(iso: string): string {
   return date.toLocaleDateString();
 }
 
+function groupSessions(sessions: Session[]): Array<{ label: string; items: Session[] }> {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 86_400_000;
+  const startOfWeek = startOfToday - 7 * 86_400_000;
+  const buckets: Array<{ label: string; items: Session[] }> = [
+    { label: 'Today', items: [] },
+    { label: 'Yesterday', items: [] },
+    { label: 'Previous 7 days', items: [] },
+    { label: 'Older', items: [] },
+  ];
+  for (const session of sessions) {
+    const time = new Date(session.updatedAt).getTime();
+    if (time >= startOfToday) buckets[0]!.items.push(session);
+    else if (time >= startOfYesterday) buckets[1]!.items.push(session);
+    else if (time >= startOfWeek) buckets[2]!.items.push(session);
+    else buckets[3]!.items.push(session);
+  }
+  return buckets.filter((bucket) => bucket.items.length > 0);
+}
+
 export function Sidebar(props: {
   view: View;
   onView: (view: View) => void;
@@ -70,40 +91,46 @@ export function Sidebar(props: {
         ))}
       </nav>
 
-      <div className="sidebar-section-title">Recent</div>
       <div className="session-list">
         {props.sessions.length === 0 ? (
           <div className="empty-note">No conversations yet.</div>
         ) : (
-          props.sessions.map((session) => (
-            <div
-              key={session.id}
-              className={`session-row ${props.currentSessionId === session.id ? 'active' : ''}`}
-              onClick={() => props.onSelect(session)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') props.onSelect(session);
-              }}
-            >
-              <span className={`mode-dot ${session.mode}`} />
-              <div className="session-main">
-                <div className="session-title">{session.title || 'New conversation'}</div>
-                <div className="session-meta">
-                  {session.mode.toUpperCase()} · {relativeTime(session.updatedAt)}
-                  {session.messageCount ? ` · ${session.messageCount} msgs` : ''}
+          groupSessions(props.sessions).map((group) => (
+            <div key={group.label} className="session-group">
+              <div className="session-group-title">{group.label}</div>
+              {group.items.map((session) => (
+                <div
+                  key={session.id}
+                  className={`session-row ${props.currentSessionId === session.id ? 'active' : ''}`}
+                  onClick={() => props.onSelect(session)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') props.onSelect(session);
+                  }}
+                >
+                  <span className={`mode-dot ${session.mode}`} />
+                  <div className="session-main">
+                    <div className="session-title">{session.title || 'New conversation'}</div>
+                    {session.preview ? <div className="session-preview">{session.preview}</div> : null}
+                    <div className="session-meta">
+                      {session.mode.toUpperCase()} · {relativeTime(session.updatedAt)}
+                      {session.messageCount ? ` · ${session.messageCount} msgs` : ''}
+                      {session.skillIds?.length ? ` · ◉${session.skillIds.length}` : ''}
+                    </div>
+                  </div>
+                  <button
+                    className="session-delete"
+                    title="Delete session"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      props.onDelete(session);
+                    }}
+                  >
+                    ×
+                  </button>
                 </div>
-              </div>
-              <button
-                className="session-delete"
-                title="Delete session"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  props.onDelete(session);
-                }}
-              >
-                ×
-              </button>
+              ))}
             </div>
           ))
         )}

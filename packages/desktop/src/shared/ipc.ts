@@ -29,6 +29,7 @@ export const IPC = {
   sessionsMessages: 'nero:sessions:messages',
   sessionsDelete: 'nero:sessions:delete',
   sessionsMode: 'nero:sessions:mode',
+  sessionsSetSkills: 'nero:sessions:set-skills',
   chatStart: 'nero:chat:start',
   chatCancel: 'nero:chat:cancel',
   chatEvent: 'nero:chat:event',
@@ -38,6 +39,8 @@ export const IPC = {
   memorySearch: 'nero:memory:search',
   memoryAdd: 'nero:memory:add',
   memoryDelete: 'nero:memory:delete',
+  memoryTags: 'nero:memory:tags',
+  memoryUpdate: 'nero:memory:update',
   userModel: 'nero:user-model',
   userModelText: 'nero:user-model:text',
   userModelFact: 'nero:user-model:fact',
@@ -47,6 +50,8 @@ export const IPC = {
   skillsCreate: 'nero:skills:create',
   skillsDelete: 'nero:skills:delete',
   skillsRefresh: 'nero:skills:refresh',
+  skillsSetEnabled: 'nero:skills:enabled',
+  skillsImport: 'nero:skills:import',
   schedulesList: 'nero:schedules:list',
   schedulesCreateText: 'nero:schedules:create-text',
   schedulesCreate: 'nero:schedules:create',
@@ -93,6 +98,15 @@ export interface CreateSkillRequest {
   tags?: string[];
 }
 
+/** Import a skill from a public URL, a SKILL.md/Markdown file, or a directory tree. */
+export interface SkillImportRequest {
+  url?: string;
+  file?: string;
+  dir?: string;
+  tags?: string[];
+  overwrite?: boolean;
+}
+
 export interface CreateScheduleRequest {
   name: string;
   cron: string;
@@ -118,6 +132,7 @@ export interface NeroBridge {
     messages(sessionId: string, limit?: number): Promise<SessionMessages>;
     delete(sessionId: string): Promise<boolean>;
     setMode(sessionId: string, mode: Mode): Promise<void>;
+    setSkills(sessionId: string, skillIds: string[]): Promise<void>;
   };
 
   chat: {
@@ -133,6 +148,8 @@ export interface NeroBridge {
     search(query: string, limit?: number): Promise<MemoryEntry[]>;
     add(content: string, options?: { kind?: MemoryKind; tags?: string[] }): Promise<MemoryEntry>;
     delete(id: string): Promise<boolean>;
+    getTags(): Promise<string[]>;
+    update(id: string, patch: { content?: string; tags?: string[] }): Promise<MemoryEntry>;
     userModel(): Promise<UserModel>;
     userModelText(): Promise<string>;
     addUserFact(text: string): Promise<UserModel>;
@@ -145,6 +162,8 @@ export interface NeroBridge {
     create(input: CreateSkillRequest): Promise<Skill>;
     delete(name: string): Promise<boolean>;
     refresh(): Promise<{ found: number; indexed: number }>;
+    setEnabled(name: string, enabled: boolean): Promise<Skill | undefined>;
+    import(input: SkillImportRequest): Promise<Skill[]>;
   };
 
   schedules: {

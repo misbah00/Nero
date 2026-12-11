@@ -51,7 +51,25 @@ interface CreateSkillInput {
   content: string;
   tags?: string[];
   source?: Skill['source'];
+  origin?: string;
+  enabled?: boolean;
   overwrite?: boolean;
+}
+
+export interface ImportSkillsInput {
+  url?: string;
+  file?: string;
+  dir?: string;
+  tags?: string[];
+  overwrite?: boolean;
+}
+
+interface ParsedSkillFile {
+  name: string;
+  description: string;
+  tags: string[];
+  content: string;
+  origin: string;
 }
 
 export class SkillsService {
@@ -115,7 +133,9 @@ export class SkillsService {
               typeof data.description === 'string' ? data.description.trim() : truncate(parsed.content.trim(), 160);
             const tags = Array.isArray(data.tags) ? data.tags.map(String) : [];
             const source: Skill['source'] =
-              data.source === 'auto' || data.source === 'builtin' ? data.source : 'manual';
+              data.source === 'auto' || data.source === 'builtin' || data.source === 'imported'
+                ? data.source
+                : 'manual';
             const existing = this.store.getByName(name);
             const skill = this.store.upsert({
               id: existing?.id ?? newSkillId(slugify(name)),
@@ -191,6 +211,8 @@ export class SkillsService {
       content: input.content.trim(),
       path: filePath,
       source: input.source ?? 'manual',
+      origin: input.origin,
+      enabled: input.enabled ?? true,
     });
 
     await fs.promises.mkdir(directory, { recursive: true });
@@ -209,6 +231,139 @@ export class SkillsService {
     return skill;
   }
 
+  /** Toggle whether a skill participates in search/injection and listing filters. */
+  setEnabled(idOrName: string, enabled: boolean): Skill | undefined {
+    const skill = this.store.get(idOrName);
+    if (!skill) return undefined;
+    return this.store.upsert({
+      id: skill.id,
+      name: skill.name,
+      description: skill.description,
+      tags: skill.tags,
+      content: skill.content,
+      path: skill.path,
+      source: skill.source,
+      origin: skill.origin,
+      enabled,
+    });
+  }
+
+  /**
+   * Import one or more skills from a raw URL, a single Markdown/SKILL.md file,
+   * or a directory tree (e.g. a cloned skills repo). Imported skills become
+   * local SKILL.md files under the Nero home, so they work offline afterwards.
+   */
+  async importSkills(input: ImportSkillsInput): Promise<Skill[]> {
+    const parsed: ParsedSkillFile[] = [];
+    if (input.url?.trim()) {
+      parsed.push(await this.parseFromUrl(input.url.trim()));
+    }
+    const target = input.dir?.trim() || input.file?.trim();
+    if (target) {
+      const resolved = path.resolve(target);
+      let stat: fs.Stats;
+      try {
+        stat = await fs.promises.stat(resolved);
+      } catch {
+        throw new Error(`Path not found: ${resolved}`);
+      }
+      if (stat.isDirectory()) {
+        parsed.push(...(await this.collectFromDirectory(resolved)));
+      } else {
+        const raw = await fs.promises.readFile(resolved, 'utf8');
+        parsed.push(this.parseSkillMarkdown(raw, resolved, path.basename(resolved)));
+      }
+    }
+    if (parsed.length === 0) {
+      throw new Error('Nothing to import. Provide a URL, a SKILL.md/Markdown file, or a directory.');
+    }
+
+    const imported: Skill[] = [];
+    for (const entry of parsed) {
+      const tags = [...new Set([...entry.tags, ...(input.tags ?? [])])];
+      const skill = await this.create({
+        name: entry.name,
+        description: entry.description,
+        content: entry.content,
+        tags,
+        source: 'imported',
+        origin: entry.origin,
+        overwrite: input.overwrite ?? true,
+      });
+      imported.push(skill);
+    }
+    return imported;
+  }
+
+  private parseSkillMarkdown(raw: string, origin: string, fallbackName: string): ParsedSkillFile {
+    const parsed = matter(raw);
+    const data = parsed.data as Record<string, unknown>;
+    const heading = parsed.content.match(/^#\s+(.+)$/m)?.[1]?.trim();
+    const name = normalizeName(
+      typeof data.name === 'string' && data.name.trim()
+        ? data.name
+        : heading || fallbackName.replace(/\.md$/i, '').replace(/[-_]+/g, ' '),
+    );
+    const description =
+      typeof data.description === 'string' && data.description.trim()
+        ? data.description.trim()
+        : truncate(parsed.content.trim(), 160);
+    const tags = Array.isArray(data.tags) ? data.tags.map(String) : [];
+    const content = parsed.content.trim();
+    if (!content) throw new Error(`Skill file has no content: ${origin}`);
+    return { name, description, tags, content, origin };
+  }
+
+  private async parseFromUrl(url: string): Promise<ParsedSkillFile> {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      throw new Error(`Invalid skill URL: ${url}`);
+    }
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      throw new Error('Skill URLs must be http(s).');
+    }
+    const response = await fetch(parsedUrl, {
+      headers: { 'user-agent': 'nero-agent' },
+      redirect: 'follow',
+    });
+    if (!response.ok) {
+      throw new Error(`Could not download skill (${response.status} ${response.statusText}) from ${url}`);
+    }
+    const raw = await response.text();
+    const fallback = decodeURIComponent(parsedUrl.pathname.split('/').filter(Boolean).pop() ?? 'skill');
+    return this.parseSkillMarkdown(raw, url, fallback);
+  }
+
+  private async collectFromDirectory(root: string): Promise<ParsedSkillFile[]> {
+    const found: ParsedSkillFile[] = [];
+    const scan = async (dir: string, depth: number): Promise<void> => {
+      if (depth > 4) return;
+      let entries: fs.Dirent[];
+      try {
+        entries = await fs.promises.readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+        const absolute = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await scan(absolute, depth + 1);
+        } else if (entry.isFile() && /^skill\.md$/i.test(entry.name)) {
+          const raw = await fs.promises.readFile(absolute, 'utf8');
+          found.push(this.parseSkillMarkdown(raw, absolute, path.basename(path.dirname(absolute))));
+        }
+      }
+    };
+    await scan(root, 0);
+    if (found.length === 0) {
+      throw new Error(`No SKILL.md files found under ${root}`);
+    }
+    return found;
+  }
+
   list(): Skill[] {
     return this.store.list();
   }
@@ -223,7 +378,7 @@ export class SkillsService {
       .toLowerCase()
       .match(/[\p{L}\p{N}_-]{2,}/gu)
       ?.slice(0, 16) ?? [];
-    const skills = this.store.list();
+    const skills = this.store.list().filter((skill) => skill.enabled);
     if (skills.length === 0) return [];
 
     const scores = new Map<string, number>();
@@ -282,9 +437,19 @@ export class SkillsService {
       .map(([id, score]) => ({ ...(byId.get(id) as Skill), score }));
   }
 
-  async injectForPrompt(query: string, maxChars = 6000): Promise<string> {
-    if (!this.enabled || this.settings.maxInjected === 0) return '';
-    const skills = await this.search(query, this.settings.maxInjected);
+  async injectForPrompt(query: string, pinnedSkillIds: string[] = [], maxChars = 6000): Promise<string> {
+    if (!this.enabled) return '';
+    const enabledSkills = this.store.list().filter((skill) => skill.enabled);
+    const byId = new Map(enabledSkills.map((skill) => [skill.id, skill]));
+    const pinned = pinnedSkillIds
+      .map((id) => byId.get(id))
+      .filter((skill): skill is Skill => Boolean(skill));
+
+    const searched = this.settings.maxInjected > 0 ? await this.search(query, this.settings.maxInjected) : [];
+    const seen = new Set(pinned.map((skill) => skill.id));
+    const relevant = searched.filter((skill) => skill.enabled && !seen.has(skill.id));
+    const skills = [...pinned, ...relevant];
+
     if (skills.length === 0) return '';
 
     const lines: string[] = [
@@ -296,7 +461,9 @@ export class SkillsService {
       '',
     ];
     for (const skill of skills) {
-      const section = `### ${skill.name}\n${skill.description}\n\n${truncate(skill.content, 3000)}\n`;
+      const isPinned = pinned.some((p) => p.id === skill.id);
+      const header = isPinned ? `### ${skill.name} (pinned)` : `### ${skill.name}`;
+      const section = `${header}\n${skill.description}\n\n${truncate(skill.content, 3000)}\n`;
       if (lines.join('\n').length + section.length > maxChars) break;
       lines.push(section);
       this.store.markUsed(skill.id);

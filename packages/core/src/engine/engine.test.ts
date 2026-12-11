@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -80,5 +80,69 @@ describe('NeroEngine', () => {
     }
 
     expect(existsSync(path.join(home, 'nero.db'))).toBe(true);
+  });
+
+  it('imports, toggles and pins skills, and edits memories', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-ws-');
+    const engine = await NeroEngine.create({ home, workspace, env: {}, loadEnvFiles: false, loggerStderr: false });
+
+    try {
+      const source = path.join(workspace, 'external-skill.md');
+      writeFileSync(
+        source,
+        '---\nname: Imported deploy\ndescription: Deploy things safely\ntags: [deploy]\n---\n\n## Steps\n\n1. Ship it.\n',
+      );
+      const [imported] = await engine.importSkills({ file: source });
+      expect(imported?.name).toBe('Imported deploy');
+      expect(imported?.source).toBe('imported');
+      expect(imported?.origin).toBe(source);
+      expect(imported?.enabled).toBe(true);
+      expect(existsSync(imported!.path)).toBe(true);
+      expect(readFileSync(imported!.path, 'utf8')).toContain('Ship it.');
+
+      const bundle = path.join(workspace, 'skill-bundle');
+      mkdirSync(path.join(bundle, 'nested'), { recursive: true });
+      writeFileSync(
+        path.join(bundle, 'nested', 'SKILL.md'),
+        '---\nname: Nested skill\ndescription: From a directory\ntags: [nested]\n---\n\nUse the nested guide.\n',
+      );
+      const fromDir = await engine.importSkills({ dir: bundle, tags: ['bundle'] });
+      expect(fromDir.map((skill) => skill.name)).toContain('Nested skill');
+      expect(fromDir[0]?.tags).toEqual(expect.arrayContaining(['nested', 'bundle']));
+
+      const disabled = engine.setSkillEnabled(imported!.id, false);
+      expect(disabled?.enabled).toBe(false);
+      expect((await engine.searchSkills('deploy')).map((skill) => skill.name)).not.toContain('Imported deploy');
+      engine.setSkillEnabled(imported!.id, true);
+      expect((await engine.searchSkills('deploy')).map((skill) => skill.name)).toContain('Imported deploy');
+
+      const injected = await engine.skills.injectForPrompt('unrelated topic', [imported!.id]);
+      expect(injected).toContain('Imported deploy (pinned)');
+      expect(injected).toContain('Ship it.');
+
+      engine.updateGeneralSettings({ skillsMaxInjected: 0 });
+      const pinnedOnly = await engine.skills.injectForPrompt('unrelated topic', [imported!.id]);
+      expect(pinnedOnly).toContain('Imported deploy (pinned)');
+      expect(pinnedOnly).not.toContain('Nested skill');
+      engine.updateGeneralSettings({ skillsMaxInjected: 2 });
+
+      const session = engine.createSession({ title: 'Pinned session' });
+      engine.setSessionSkills(session.id, [imported!.id]);
+      expect(engine.getSession(session.id)?.skillIds).toEqual([imported!.id]);
+      engine.sessions.appendMessage(session.id, { role: 'user', content: 'hello preview text' });
+      expect(engine.listSessions()[0]?.preview).toContain('hello preview text');
+
+      const memory = await engine.remember('Prefers pnpm', { tags: ['workflow'] });
+      expect(await engine.getMemoryTags()).toContain('workflow');
+      const updated = await engine.updateMemory(memory.id, {
+        content: 'Prefers pnpm and Vitest',
+        tags: ['workflow', 'testing'],
+      });
+      expect(updated.content).toContain('Vitest');
+      expect(updated.tags).toContain('testing');
+    } finally {
+      await engine.dispose();
+    }
   });
 });

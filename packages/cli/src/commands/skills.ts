@@ -101,6 +101,54 @@ export function registerSkills(program: Command): void {
     });
 
   skills
+    .command('import')
+    .description('Import a skill from a URL, a SKILL.md/Markdown file, or a directory tree')
+    .option('--url <url>', 'raw Markdown/SKILL.md URL to download')
+    .option('--file <path>', 'local Markdown/SKILL.md file')
+    .option('--dir <path>', 'directory containing SKILL.md files (scanned recursively)')
+    .option('--tags <tags>', 'extra comma-separated tags')
+    .option('--no-overwrite', 'fail instead of replacing an existing skill with the same name')
+    .action(async (options: { url?: string; file?: string; dir?: string; tags?: string; overwrite?: boolean }) => {
+      await withEngine(program, async (engine) => {
+        if (!options.url && !options.file && !options.dir) {
+          throw new Error('Provide --url <url>, --file <path>, or --dir <path>.');
+        }
+        const imported = await engine.importSkills({
+          url: options.url,
+          file: options.file,
+          dir: options.dir,
+          tags: (options.tags ?? '').split(',').map((tag) => tag.trim()).filter(Boolean),
+          overwrite: options.overwrite,
+        });
+        for (const skill of imported) {
+          console.log(`${pc.green('imported')} ${skill.name}\n${pc.dim(skill.path)}`);
+        }
+      });
+    });
+
+  skills
+    .command('enable <name>')
+    .description('Enable a skill for search and injection')
+    .action(async (name: string) => {
+      await withEngine(program, async (engine) => {
+        const skill = engine.setSkillEnabled(name, true);
+        if (!skill) throw new Error(`Skill not found: ${name}`);
+        console.log(`${pc.green('enabled')} ${skill.name}`);
+      });
+    });
+
+  skills
+    .command('disable <name>')
+    .description('Disable a skill without deleting it')
+    .action(async (name: string) => {
+      await withEngine(program, async (engine) => {
+        const skill = engine.setSkillEnabled(name, false);
+        if (!skill) throw new Error(`Skill not found: ${name}`);
+        console.log(`${pc.yellow('disabled')} ${skill.name}`);
+      });
+    });
+
+  skills
     .command('delete <name>')
     .description('Delete a skill and its SKILL.md directory')
     .action(async (name: string) => {

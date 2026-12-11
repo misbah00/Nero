@@ -91,6 +91,7 @@ Inside the TUI:
 | `/remember <fact>` | Store a durable memory |
 | `/memory [query]` | Browse or search memories |
 | `/skills`, `/skill <name>` | Browse, search and inspect skills |
+| `/pin <name>`, `/unpin <name>` | Pin/unpin a skill to the current session |
 | `/schedule <request>` | Create a schedule from natural language |
 | `/schedules`, `/unschedule <id>` | List and delete schedules |
 | `/status` | Engine, model, mode and storage status |
@@ -126,6 +127,7 @@ Set keys in `.env` or the process environment — environment variables always o
 | Anthropic | `ANTHROPIC_API_KEY` | `anthropic/claude-sonnet-4-5` | Streaming tool use |
 | Google Gemini | `GOOGLE_API_KEY` or `GEMINI_API_KEY` | `google/gemini-2.5-flash` | |
 | OpenRouter | `OPENROUTER_API_KEY` | `openrouter/anthropic/claude-sonnet-4.5` | Access many models |
+| 9Router | `NINE_ROUTER_API_KEY` | `9router/auto` | Smart routing/failover; set `NINE_ROUTER_BASE_URL` if self-hosted |
 | Ollama | none | `ollama/qwen2.5-coder:7b` | `ollama serve`, OpenAI-compatible `/v1` |
 | LM Studio | none | `lmstudio/local-model` | Enable the local server |
 | Custom | optional | `custom/<model>` | Any OpenAI-compatible base URL |
@@ -139,7 +141,7 @@ nero config model ollama/qwen2.5-coder:7b
 /model anthropic/claude-sonnet-4-5
 ```
 
-Base URLs can be overridden with `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `GOOGLE_BASE_URL`, `OPENROUTER_BASE_URL`, `OLLAMA_BASE_URL`, `LMSTUDIO_BASE_URL`, or a `CUSTOM_*` pair. For non-standard headers or endpoints, edit `providers` in `~/.nero/config.json`:
+Base URLs can be overridden with `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `GOOGLE_BASE_URL`, `OPENROUTER_BASE_URL`, `NINE_ROUTER_BASE_URL`, `OLLAMA_BASE_URL`, `LMSTUDIO_BASE_URL`, or a `CUSTOM_*` pair. For non-standard headers or endpoints, edit `providers` in `~/.nero/config.json`:
 
 ```json
 {
@@ -173,6 +175,19 @@ nero memory note "Ships to Fly.io, region fra"
 
 A skill is a Markdown guide with front matter (`name`, `description`, `tags`) stored at `~/.nero/skills/<slug>/SKILL.md`. After a complex, successful, reusable workflow, Nero can extract the procedure into a new skill. On later runs, matching skills are injected as checklists.
 
+**Use several skills at once.** Installed skills compete for relevance (up to `skills.maxInjected` per turn), and any skill you **pin** to a session is injected on every turn regardless of the prompt — pin as many as you need. Disabled skills stay on disk but are never injected. Pin in the desktop app, from the TUI with `/pin <name>`, or programmatically with `engine.setSessionSkills`.
+
+**Use other people's skills.** Imported guides are copied into your own `~/.nero/skills/` folder, so they keep working offline and stay editable:
+
+```bash
+nero skills import --url https://raw.githubusercontent.com/owner/repo/main/SKILL.md
+nero skills import --url https://example.com/awesome-skill.md --tags frontend
+nero skills import --file ./downloaded-skill.md
+nero skills import --dir ~/code/awesome-skills          # scans for **/SKILL.md
+nero skills enable "Deploy a Node service to Fly.io"
+nero skills disable "Deploy a Node service to Fly.io"
+```
+
 ```bash
 nero skills list
 nero skills search deploy
@@ -181,7 +196,7 @@ nero skills new            # create from a Markdown file or stdin
 nero skills refresh        # re-index the skills directory
 ```
 
-Skills are plain files: edit them by hand, commit them, or share them. Disable auto-creation with `NERO_AUTO_SKILLS=false`.
+Skills are plain files: edit them by hand, commit them, or share them. Importing a directory tree keeps every `SKILL.md` it finds; front matter is respected and an `origin` field records where the skill came from. Disable auto-creation with `NERO_AUTO_SKILLS=false`.
 
 ## Scheduler
 
@@ -210,7 +225,7 @@ npm run desktop             # dev mode with Vite HMR
 npm run package -w @nero/desktop   # build installers into packages/desktop/release/
 ```
 
-Features: streaming chat with Markdown rendering, tool cards, mode toggle, provider/model picker, memory browser and search, user model viewer, skills browser/editor, schedule builder (natural language or cron), approval modal, native notifications, and a settings/paths panel.
+Features: streaming chat with Markdown rendering, collapsible reasoning, plan cards, a slash-command palette, tool cards, mode toggle, provider/model picker, an **active-context rail** (agent status, token/step usage, pinned skills), a **session timeline** grouped by Today/Yesterday/Previous 7 days with message previews, a **memory explorer** with tag-cloud filtering and inline editing, a **skills manager** with enable/disable, import from URL/file/directory and per-session pinning, a user model viewer, schedule builder (natural language or cron), approval modal, native notifications, and a settings/paths panel.
 
 Build targets: macOS (`dmg`, `zip`), Windows (`nsis`), Linux (`AppImage`, `deb`). Signing/notarization is left to your release pipeline.
 

@@ -34,6 +34,7 @@ export function SettingsView(props: {
   onReveal: (target: string) => void;
   onUpdateGeneral: (patch: GeneralSettingsPatch) => Promise<void>;
   onUpdateProvider: (id: string, settings: ProviderSettings) => Promise<void>;
+  onFetchModels: (id: string, overrides: { baseUrl?: string; apiKey?: string }) => Promise<string[]>;
 }): React.ReactElement {
   const paths = props.status.paths;
   const rows: Array<{ label: string; value: string }> = [
@@ -63,12 +64,18 @@ export function SettingsView(props: {
     maxSteps: number;
     showReasoning: boolean | undefined;
     autoCaptureMemory: boolean | undefined;
+    skillsEnabled: boolean | undefined;
+    skillsAutoCreate: boolean | undefined;
+    skillsMaxInjected: number;
   }>(() => ({
     mode: props.status.mode,
     temperature: props.config?.temperature ?? 0.3,
     maxSteps: props.config?.maxSteps ?? 24,
     showReasoning: props.config?.ui.showReasoning,
     autoCaptureMemory: props.config?.memory.autoCapture,
+    skillsEnabled: props.config?.skills.enabled,
+    skillsAutoCreate: props.config?.skills.autoCreate,
+    skillsMaxInjected: props.config?.skills.maxInjected ?? 2,
   }));
 
   const updateDraft = (id: string, patch: Partial<ProviderDraft>) => {
@@ -130,6 +137,9 @@ export function SettingsView(props: {
         maxSteps: general.maxSteps,
         showReasoning: general.showReasoning,
         autoCaptureMemory: general.autoCaptureMemory,
+        skillsEnabled: general.skillsEnabled,
+        skillsAutoCreate: general.skillsAutoCreate,
+        skillsMaxInjected: general.skillsMaxInjected,
       });
       setNotice('Settings saved.');
     } catch (error) {
@@ -199,6 +209,38 @@ export function SettingsView(props: {
               <option value="true">On</option>
               <option value="false">Off</option>
             </select>
+          </label>
+          <label>
+            Skills
+            <select
+              value={general.skillsEnabled === undefined ? '' : String(general.skillsEnabled)}
+              onChange={(e) => setGeneral((g) => ({ ...g, skillsEnabled: e.target.value === '' ? undefined : e.target.value === 'true' }))}
+            >
+              <option value="">Keep current</option>
+              <option value="true">Enabled</option>
+              <option value="false">Disabled</option>
+            </select>
+          </label>
+          <label>
+            Auto-create skills
+            <select
+              value={general.skillsAutoCreate === undefined ? '' : String(general.skillsAutoCreate)}
+              onChange={(e) => setGeneral((g) => ({ ...g, skillsAutoCreate: e.target.value === '' ? undefined : e.target.value === 'true' }))}
+            >
+              <option value="">Keep current</option>
+              <option value="true">On</option>
+              <option value="false">Off</option>
+            </select>
+          </label>
+          <label>
+            Relevant skills per turn
+            <input
+              type="number"
+              min={0}
+              max={20}
+              value={general.skillsMaxInjected}
+              onChange={(e) => setGeneral((g) => ({ ...g, skillsMaxInjected: Number(e.target.value) }))}
+            />
           </label>
         </div>
         <div className="form-row end">

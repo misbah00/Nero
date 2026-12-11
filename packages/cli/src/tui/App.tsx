@@ -49,6 +49,8 @@ const COMMANDS: Array<{ name: string; description: string }> = [
   { name: '/remember', description: 'save a durable fact' },
   { name: '/memory', description: 'search or list memories' },
   { name: '/skills', description: 'list or search skills' },
+  { name: '/pin', description: 'pin a skill to this session' },
+  { name: '/unpin', description: 'unpin a skill from this session' },
   { name: '/schedule', description: 'create a scheduled task in natural language' },
   { name: '/schedules', description: 'list scheduled tasks' },
   { name: '/status', description: 'show engine status' },
@@ -460,12 +462,21 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             return;
           }
           const skills = engine.listSkills();
+          const pinned = new Set(sessionRef.current.skillIds ?? []);
           addItem({
             type: 'notice',
             text:
               skills.length === 0
                 ? 'No skills yet. Nero can create them automatically after complex tasks.'
-                : ['Skills:', ...skills.map((skill) => `  ${skill.name} — ${skill.description}`), '', 'View one with /skill <name>.'].join('\n'),
+                : [
+                    'Skills:',
+                    ...skills.map(
+                      (skill) =>
+                        `  ${pinned.has(skill.id) ? '◉' : '·'} ${skill.name}${skill.enabled ? '' : ' [disabled]'} — ${skill.description}`,
+                    ),
+                    '',
+                    'View one with /skill <name>. Pin with /pin <name>, remove with /unpin <name>.',
+                  ].join('\n'),
           });
         });
         return;
@@ -479,6 +490,48 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
         addItem({
           type: 'assistant',
           text: `### ${skill.name}\n\n${skill.description}\n\n${skill.content}\n\n_${skill.path}_`,
+        });
+        return;
+      }
+      case '/pin':
+      case '/unpin': {
+        const pinning = command === '/pin';
+        if (!rest) {
+          addItem({ type: 'error', text: `Usage: ${command} <skill name>` });
+          return;
+        }
+        const skills = engine.listSkills();
+        const current = sessionRef.current.skillIds ?? [];
+        const match = skills.find(
+          (skill) =>
+            skill.name.toLowerCase() === rest.toLowerCase() ||
+            skill.id === rest ||
+            (skill.name.toLowerCase().startsWith(rest.toLowerCase()) && current.includes(skill.id)),
+        );
+        if (!match) {
+          addItem({ type: 'error', text: `Skill not found: ${rest}` });
+          return;
+        }
+        if (!match.enabled && pinning) {
+          addItem({ type: 'error', text: `Skill “${match.name}” is disabled. Enable it first (Desktop → Skills, or \`nero skills enable\`).` });
+          return;
+        }
+        const next = pinning
+          ? current.includes(match.id)
+            ? current
+            : [...current, match.id]
+          : current.filter((id) => id !== match.id);
+        engine.setSessionSkills(sessionRef.current.id, next);
+        const updated = { ...sessionRef.current, skillIds: next };
+        sessionRef.current = updated;
+        setSession(updated);
+        addItem({
+          type: 'notice',
+          text: pinning
+            ? current.includes(match.id)
+              ? `“${match.name}” is already pinned to this session.`
+              : `Pinned “${match.name}” to this session. Its guide is injected on every turn.`
+            : `Unpinned “${match.name}”.`,
         });
         return;
       }

@@ -7,9 +7,11 @@ interface SessionRow {
   title: string;
   workspace: string;
   mode: string;
+  skill_ids: string;
   created_at: string;
   updated_at: string;
   message_count?: number;
+  preview?: string | null;
 }
 
 interface MessageRow {
@@ -25,14 +27,23 @@ interface MessageRow {
 }
 
 function rowToSession(row: SessionRow): Session {
+  let skillIds: string[] = [];
+  try {
+    const parsed = JSON.parse(row.skill_ids) as unknown;
+    if (Array.isArray(parsed)) skillIds = parsed.filter((id): id is string => typeof id === 'string');
+  } catch {
+    skillIds = [];
+  }
   return {
     id: row.id,
     title: row.title,
     workspace: row.workspace,
     mode: (row.mode === 'plan' ? 'plan' : 'build') as Mode,
+    skillIds,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     messageCount: row.message_count,
+    preview: row.preview?.replace(/\s+/g, ' ').trim() || undefined,
   };
 }
 
@@ -75,16 +86,18 @@ export class SessionStore {
       title: input.title?.trim() || 'New conversation',
       workspace: input.workspace,
       mode: input.mode ?? 'build',
+      skillIds: [],
       createdAt: now,
       updatedAt: now,
     };
     this.db.run(
-      `INSERT INTO sessions (id, title, workspace, mode, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO sessions (id, title, workspace, mode, skill_ids, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       session.id,
       session.title,
       session.workspace,
       session.mode,
+      JSON.stringify(session.skillIds),
       session.createdAt,
       session.updatedAt,
     );
@@ -93,7 +106,8 @@ export class SessionStore {
 
   get(id: string): Session | undefined {
     const row = this.db.get<SessionRow>(
-      `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
+      `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count,
+        (SELECT substr(m.content, 1, 140) FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.rowid DESC LIMIT 1) AS preview
        FROM sessions s WHERE s.id = ?`,
       id,
     );
@@ -103,12 +117,14 @@ export class SessionStore {
   latest(workspace?: string): Session | undefined {
     const row = workspace
       ? this.db.get<SessionRow>(
-          `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
+          `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count,
+        (SELECT substr(m.content, 1, 140) FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.rowid DESC LIMIT 1) AS preview
            FROM sessions s WHERE s.workspace = ? ORDER BY s.updated_at DESC LIMIT 1`,
           workspace,
         )
       : this.db.get<SessionRow>(
-          `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
+          `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count,
+        (SELECT substr(m.content, 1, 140) FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.rowid DESC LIMIT 1) AS preview
            FROM sessions s ORDER BY s.updated_at DESC LIMIT 1`,
         );
     return row ? rowToSession(row) : undefined;
@@ -118,20 +134,22 @@ export class SessionStore {
     const limit = Math.min(Math.max(options.limit ?? 30, 1), 200);
     const rows = options.workspace
       ? this.db.all<SessionRow>(
-          `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
+          `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count,
+        (SELECT substr(m.content, 1, 140) FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.rowid DESC LIMIT 1) AS preview
            FROM sessions s WHERE s.workspace = ? ORDER BY s.updated_at DESC LIMIT ?`,
           options.workspace,
           limit,
         )
       : this.db.all<SessionRow>(
-          `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
+          `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count,
+        (SELECT substr(m.content, 1, 140) FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.rowid DESC LIMIT 1) AS preview
            FROM sessions s ORDER BY s.updated_at DESC LIMIT ?`,
           limit,
         );
     return rows.map(rowToSession);
   }
 
-  update(id: string, patch: { title?: string; mode?: Mode; workspace?: string }): void {
+  update(id: string, patch: { title?: string; mode?: Mode; workspace?: string; skillIds?: string[] }): void {
     const now = new Date().toISOString();
     if (patch.title !== undefined) {
       this.db.run('UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?', patch.title, now, id);
@@ -141,6 +159,14 @@ export class SessionStore {
     }
     if (patch.workspace !== undefined) {
       this.db.run('UPDATE sessions SET workspace = ?, updated_at = ? WHERE id = ?', patch.workspace, now, id);
+    }
+    if (patch.skillIds !== undefined) {
+      this.db.run(
+        'UPDATE sessions SET skill_ids = ?, updated_at = ? WHERE id = ?',
+        JSON.stringify(patch.skillIds),
+        now,
+        id,
+      );
     }
   }
 

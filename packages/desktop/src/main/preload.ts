@@ -8,6 +8,7 @@ import type {
   CreateScheduleRequest,
   CreateSkillRequest,
   NeroBridge,
+  SkillImportRequest,
 } from '../shared/ipc';
 
 const bridge: NeroBridge = {
@@ -29,6 +30,7 @@ const bridge: NeroBridge = {
       ipcRenderer.invoke(IPC.sessionsMessages, sessionId, limit),
     delete: (sessionId: string) => ipcRenderer.invoke(IPC.sessionsDelete, sessionId),
     setMode: (sessionId: string, mode: Mode) => ipcRenderer.invoke(IPC.sessionsMode, sessionId, mode),
+    setSkills: (sessionId: string, skillIds: string[]) => ipcRenderer.invoke(IPC.sessionsSetSkills, sessionId, skillIds),
   },
 
   chat: {
@@ -54,6 +56,9 @@ const bridge: NeroBridge = {
     add: (content: string, options?: { kind?: string; tags?: string[] }) =>
       ipcRenderer.invoke(IPC.memoryAdd, { content, ...options }),
     delete: (id: string) => ipcRenderer.invoke(IPC.memoryDelete, id),
+    getTags: () => ipcRenderer.invoke(IPC.memoryTags),
+    update: (id: string, patch: { content?: string; tags?: string[] }) =>
+      ipcRenderer.invoke(IPC.memoryUpdate, id, patch),
     userModel: () => ipcRenderer.invoke(IPC.userModel),
     userModelText: () => ipcRenderer.invoke(IPC.userModelText),
     addUserFact: (text: string) => ipcRenderer.invoke(IPC.userModelFact, text),
@@ -66,6 +71,8 @@ const bridge: NeroBridge = {
     create: (input: CreateSkillRequest) => ipcRenderer.invoke(IPC.skillsCreate, input),
     delete: (name: string) => ipcRenderer.invoke(IPC.skillsDelete, name),
     refresh: () => ipcRenderer.invoke(IPC.skillsRefresh),
+    setEnabled: (name: string, enabled: boolean) => ipcRenderer.invoke(IPC.skillsSetEnabled, name, enabled),
+    import: (input: SkillImportRequest) => ipcRenderer.invoke(IPC.skillsImport, input),
   },
 
   schedules: {
