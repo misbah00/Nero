@@ -48,6 +48,8 @@ export function SettingsView(props: {
   onCheckBrowser: () => Promise<BrowserStatus>;
   onFetchModels: (id: string, overrides: { baseUrl?: string; apiKey?: string }) => Promise<string[]>;
   onReloadMcp: () => Promise<void>;
+  notifyBackground: boolean;
+  onToggleNotifyBackground: (value: boolean) => void;
 }): React.ReactElement {
   const paths = props.status.paths;
   const rows: Array<{ label: string; value: string }> = [
@@ -314,6 +316,16 @@ export function SettingsView(props: {
             <select value={general.mode} onChange={(e) => setGeneral((g) => ({ ...g, mode: e.target.value as Mode }))}>
               <option value="build">Build — full autonomy</option>
               <option value="plan">Plan — approval for writes</option>
+            </select>
+          </label>
+          <label className="checkbox-row">
+            <span>Notify when a background run finishes</span>
+            <select
+              value={String(props.notifyBackground)}
+              onChange={(e) => props.onToggleNotifyBackground(e.target.value === 'true')}
+            >
+              <option value="true">On</option>
+              <option value="false">Off</option>
             </select>
           </label>
           <label>

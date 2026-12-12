@@ -65,6 +65,7 @@ export const IPC = {
   chatStart: 'nero:chat:start',
   chatCancel: 'nero:chat:cancel',
   chatEvent: 'nero:chat:event',
+  chatNotifyDone: 'nero:chat:notify-done',
   approvalRequest: 'nero:approval:request',
   approvalResolve: 'nero:approval:resolve',
   approvalRulesList: 'nero:approval-rules:list',
@@ -199,6 +200,8 @@ export interface NeroBridge {
     onEvent(listener: (envelope: ChatEventEnvelope) => void): () => void;
     onApproval(listener: (envelope: ApprovalEnvelope) => void): () => void;
     resolveApproval(approvalId: string, approved: boolean, scope?: ApprovalScope): Promise<void>;
+    /** Show a native notification when a background run finishes. */
+    notifyDone(input: { sessionId?: string; sessionTitle?: string; content: string; isError: boolean }): Promise<void>;
   };
 
   approvals: {

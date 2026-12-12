@@ -84,6 +84,8 @@ const bridge: NeroBridge = {
     },
     resolveApproval: (approvalId: string, approved: boolean, scope?: ApprovalScope) =>
       ipcRenderer.invoke(IPC.approvalResolve, approvalId, approved, scope),
+    notifyDone: (input: { sessionId?: string; sessionTitle?: string; content: string; isError: boolean }) =>
+      ipcRenderer.invoke(IPC.chatNotifyDone, input),
   },
 
   memory: {

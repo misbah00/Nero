@@ -391,6 +391,8 @@ Build targets: macOS (`dmg`, `zip`), Windows (`nsis`), Linux (`AppImage`, `deb`)
 
 Running a task and switching to another session (or creating a new one) no longer cancels the run: it keeps executing in the engine and persists to the database, and the sidebar shows a pulsing indicator plus a `running…` label on the session that owns it. Return to that session to see the progress accumulated so far; only the **Stop** button actually cancels.
 
+When a background run finishes while the window is unfocused (or you are looking at another session), Nero shows a native notification with the session title and a summary — click it to focus the app. Turn this off anytime under **Settings → Notify when a background run finishes**.
+
 On some Wayland systems Electron logs a Vulkan compatibility error while the app still works. Launch with `--ozone-platform=x11` (or run the packaged binary with that flag) to silence it.
 
 ## Telegram and Discord

@@ -71,6 +71,31 @@ class DesktopNotifier implements ScheduleNotifier {
   }
 }
 
+/** Show a native notification when a background chat run finishes. */
+export function notifyRunFinished(input: {
+  sessionId?: string;
+  sessionTitle?: string;
+  content: string;
+  isError: boolean;
+}): void {
+  if (!Notification.isSupported()) return;
+  const sessionTitle = input.sessionTitle?.trim() || 'conversation';
+  const clean = truncate(input.content.replace(/[#*_`>]/g, '').replace(/\s+/g, ' ').trim(), 180);
+  const body = input.isError ? `⚠️ ${clean || 'The run failed.'}` : clean || 'The run finished.';
+  const notification = new Notification({
+    title: input.isError ? `Nero · run failed (${sessionTitle})` : `Nero · run finished (${sessionTitle})`,
+    body,
+    silent: false,
+  });
+  notification.on('click', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+  notification.show();
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1320,
@@ -395,6 +420,14 @@ function registerIpc(): void {
       pendingApprovals.delete(id);
       entry.resolve(false);
     }
+  });
+
+  ipcMain.handle(IPC.chatNotifyDone, (_event, input: { sessionId?: string; sessionTitle?: string; content: string; isError: boolean }) => {
+    // Only notify when the app is not focused — the user is on another app
+    // or the window is minimized. When focused, the transcript updates live
+    // anyway, so a popup would just be noise.
+    if (mainWindow?.isFocused()) return;
+    notifyRunFinished(input);
   });
 
   ipcMain.handle(

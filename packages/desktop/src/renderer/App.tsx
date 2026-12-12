@@ -137,7 +137,15 @@ export function App(): React.ReactElement {
   const busyRef = useRef(false);
   const activeRequestRef = useRef<string | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
+  const activeSessionTitleRef = useRef<string>('');
   const [runningSessionId, setRunningSessionId] = useState<string | null>(null);
+  const [notifyBackground, setNotifyBackground] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('nero.notifyBackgroundDone') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const streamingIdRef = useRef<string | null>(null);
   const reasoningIdRef = useRef<string | null>(null);
   const hadAssistantTextRef = useRef(false);
@@ -150,8 +158,9 @@ export function App(): React.ReactElement {
     setBusyState(value);
   }, []);
 
-  const setRunningSession = useCallback((sessionId: string | null) => {
+  const setRunningSession = useCallback((sessionId: string | null, sessionTitle = '') => {
     activeSessionIdRef.current = sessionId;
+    activeSessionTitleRef.current = sessionTitle;
     setRunningSessionId(sessionId);
   }, []);
 
@@ -432,6 +441,7 @@ export function App(): React.ReactElement {
           setUsage(event.usage);
           break;
         case 'done': {
+          const wasBackground = !isCurrentRunSession();
           if (isCurrentRunSession()) {
             setMessages((previous) => {
               const finished = previous.map((message) =>
@@ -452,6 +462,14 @@ export function App(): React.ReactElement {
             });
             setUsage(event.usage);
           }
+          if (wasBackground && notifyBackground) {
+            void window.nero.chat.notifyDone({
+              sessionId: activeSessionIdRef.current ?? undefined,
+              sessionTitle: activeSessionTitleRef.current,
+              content: event.content,
+              isError: false,
+            });
+          }
           setBusy(false);
           setRunningSession(null);
           activeRequestRef.current = null;
@@ -464,27 +482,38 @@ export function App(): React.ReactElement {
           break;
         }
         case 'error':
-          if (isCurrentRunSession()) {
-            setMessages((previous) => [
-              ...previous.map((message) => (message.streaming ? { ...message, streaming: false } : message)),
-              { id: `error-${Date.now()}`, role: 'error' as const, content: event.message },
-            ]);
+          {
+            const wasBackground = !isCurrentRunSession();
+            if (isCurrentRunSession()) {
+              setMessages((previous) => [
+                ...previous.map((message) => (message.streaming ? { ...message, streaming: false } : message)),
+                { id: `error-${Date.now()}`, role: 'error' as const, content: event.message },
+              ]);
+            }
+            if (wasBackground && notifyBackground) {
+              void window.nero.chat.notifyDone({
+                sessionId: activeSessionIdRef.current ?? undefined,
+                sessionTitle: activeSessionTitleRef.current,
+                content: event.message,
+                isError: true,
+              });
+            }
+            setBusy(false);
+            setRunningSession(null);
+            activeRequestRef.current = null;
+            streamingIdRef.current = null;
+            reasoningIdRef.current = null;
+            hadAssistantTextRef.current = false;
+            void refreshSessions();
+            void refreshLastRun();
+            break;
           }
-          setBusy(false);
-          setRunningSession(null);
-          activeRequestRef.current = null;
-          streamingIdRef.current = null;
-          reasoningIdRef.current = null;
-          hadAssistantTextRef.current = false;
-          void refreshSessions();
-          void refreshLastRun();
-          break;
         default:
           break;
       }
     });
     return unsubscribe;
-  }, [refreshLastRun, refreshSessions, refreshStatus, setBusy, setRunningSession]);
+  }, [refreshLastRun, refreshSessions, refreshStatus, setBusy, setRunningSession, notifyBackground]);
 
   useEffect(() => {
     const unsubscribe = window.nero.chat.onApproval((envelope: ApprovalEnvelope) => {
@@ -516,7 +545,7 @@ export function App(): React.ReactElement {
         }
         const requestId = crypto.randomUUID();
         activeRequestRef.current = requestId;
-        setRunningSession(session.id);
+        setRunningSession(session.id, session.title);
         streamingIdRef.current = null;
         reasoningIdRef.current = null;
         hadAssistantTextRef.current = false;
@@ -914,6 +943,15 @@ export function App(): React.ReactElement {
                 await window.nero.reloadMcp();
                 await refreshStatus();
                 toast('MCP servers reloaded.');
+              }}
+              notifyBackground={notifyBackground}
+              onToggleNotifyBackground={(value) => {
+                setNotifyBackground(value);
+                try {
+                  window.localStorage.setItem('nero.notifyBackgroundDone', String(value));
+                } catch {
+                  // Best-effort; the preference just resets on next launch.
+                }
               }}
             />
           ) : null}
