@@ -1185,6 +1185,11 @@ button:disabled {
   gap: 14px;
 }
 
+/* Give the Settings page more room than the other panels. */
+.settings-page {
+  max-width: 1280px;
+}
+
 .settings-nav {
   display: flex;
   flex-direction: row;

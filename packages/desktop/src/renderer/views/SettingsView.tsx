@@ -288,7 +288,7 @@ export function SettingsView(props: {
   };
 
   return (
-    <div className="panel-page">
+    <div className="panel-page settings-page">
       <header className="page-head">
         <div>
           <h1>Settings</h1>
