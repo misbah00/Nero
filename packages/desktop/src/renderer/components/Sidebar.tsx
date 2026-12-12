@@ -51,6 +51,7 @@ export function Sidebar(props: {
   onView: (view: View) => void;
   sessions: Session[];
   currentSessionId?: string;
+  runningSessionId?: string | null;
   onSelect: (session: Session) => void;
   onNew: () => void;
   onDelete: (session: Session) => void;
@@ -103,7 +104,7 @@ export function Sidebar(props: {
               {group.items.map((session) => (
                 <div
                   key={session.id}
-                  className={`session-row ${props.currentSessionId === session.id ? 'active' : ''}`}
+                  className={`session-row ${props.currentSessionId === session.id ? 'active' : ''} ${props.runningSessionId === session.id ? 'running' : ''}`}
                   onClick={() => props.onSelect(session)}
                   role="button"
                   tabIndex={0}
@@ -119,8 +120,10 @@ export function Sidebar(props: {
                       {session.mode.toUpperCase()} · {relativeTime(session.updatedAt)}
                       {session.messageCount ? ` · ${session.messageCount} msgs` : ''}
                       {session.skillIds?.length ? ` · ◉${session.skillIds.length}` : ''}
+                      {props.runningSessionId === session.id ? ' · running…' : ''}
                     </div>
                   </div>
+                  <span className="session-running-indicator" title="Task running in background">◔</span>
                   <button
                     className="session-delete"
                     title="Delete session"

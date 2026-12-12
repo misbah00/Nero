@@ -335,6 +335,27 @@ button:disabled {
   opacity: 1;
 }
 
+.session-row.running .mode-dot.build,
+.session-row.running .mode-dot.plan {
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.session-running-indicator {
+  display: none;
+  font-size: 11px;
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.session-row.running .session-running-indicator {
+  display: inline-block;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
 .session-delete:hover {
   color: var(--red);
   background: rgba(255, 107, 107, 0.1);

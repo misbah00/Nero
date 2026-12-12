@@ -136,6 +136,8 @@ export function App(): React.ReactElement {
   const modelRef = useRef('');
   const busyRef = useRef(false);
   const activeRequestRef = useRef<string | null>(null);
+  const activeSessionIdRef = useRef<string | null>(null);
+  const [runningSessionId, setRunningSessionId] = useState<string | null>(null);
   const streamingIdRef = useRef<string | null>(null);
   const reasoningIdRef = useRef<string | null>(null);
   const hadAssistantTextRef = useRef(false);
@@ -146,6 +148,11 @@ export function App(): React.ReactElement {
   const setBusy = useCallback((value: boolean) => {
     busyRef.current = value;
     setBusyState(value);
+  }, []);
+
+  const setRunningSession = useCallback((sessionId: string | null) => {
+    activeSessionIdRef.current = sessionId;
+    setRunningSessionId(sessionId);
   }, []);
 
   const toast = useCallback((text: string) => {
@@ -187,14 +194,9 @@ export function App(): React.ReactElement {
 
   const openSession = useCallback(
     async (session: Session) => {
-      if (busyRef.current) {
-        const requestId = activeRequestRef.current;
-        if (requestId) await window.nero.chat.cancel(requestId);
-        setBusy(false);
-        activeRequestRef.current = null;
-        streamingIdRef.current = null;
-        reasoningIdRef.current = null;
-      }
+      // Do NOT cancel a running request when switching sessions. The run keeps
+      // going in the engine and persists to the DB; we just load another
+      // session's transcript. (Only the "Stop" button cancels.)
       const loaded = await window.nero.sessions.messages(session.id, 500);
       currentSessionRef.current = loaded.session;
       setCurrentSession(loaded.session);
@@ -205,18 +207,11 @@ export function App(): React.ReactElement {
       setView('chat');
       await refreshLastRun();
     },
-    [refreshLastRun, setBusy],
+    [refreshLastRun],
   );
 
   const newSession = useCallback(async () => {
-    if (busyRef.current) {
-      const requestId = activeRequestRef.current;
-      if (requestId) await window.nero.chat.cancel(requestId);
-      setBusy(false);
-      activeRequestRef.current = null;
-      streamingIdRef.current = null;
-      reasoningIdRef.current = null;
-    }
+    // Create a new session without cancelling any running task.
     const session = await window.nero.sessions.create({ mode: modeRef.current });
     currentSessionRef.current = session;
     setCurrentSession(session);
@@ -227,7 +222,7 @@ export function App(): React.ReactElement {
     setView('chat');
     await refreshSessions();
     await refreshLastRun();
-  }, [refreshLastRun, refreshSessions, setBusy]);
+  }, [refreshLastRun, refreshSessions]);
 
   const deleteSession = useCallback(
     async (session: Session) => {
@@ -292,10 +287,22 @@ export function App(): React.ReactElement {
     const unsubscribe = window.nero.chat.onEvent((envelope: ChatEventEnvelope) => {
       if (envelope.requestId !== activeRequestRef.current) return;
       const event = envelope.event;
+      const isCurrentRunSession = (): boolean => {
+        // Only surface live streaming to the transcript when the user is
+        // looking at the session the request is running against. Switching
+        // sessions keeps the run alive; the transcript is refreshed from the
+        // DB when the user returns.
+        return Boolean(
+          activeSessionIdRef.current &&
+            currentSessionRef.current &&
+            activeSessionIdRef.current === currentSessionRef.current.id,
+        );
+      };
       switch (event.type) {
         case 'session':
           setCurrentSession((previous) => {
             if (!previous) return previous;
+            if (!isCurrentRunSession()) return previous;
             const next = { ...previous, title: event.title, mode: event.mode };
             currentSessionRef.current = next;
             return next;
@@ -304,12 +311,14 @@ export function App(): React.ReactElement {
         case 'title':
           setCurrentSession((previous) => {
             if (!previous) return previous;
+            if (!isCurrentRunSession()) return previous;
             const next = { ...previous, title: event.title };
             currentSessionRef.current = next;
             return next;
           });
           break;
         case 'text-delta': {
+          if (!isCurrentRunSession()) break;
           hadAssistantTextRef.current = true;
           if (reasoningIdRef.current) {
             const reasoningId = reasoningIdRef.current;
@@ -344,6 +353,7 @@ export function App(): React.ReactElement {
           break;
         }
         case 'reasoning-delta': {
+          if (!isCurrentRunSession()) break;
           setMessages((previous) => {
             let reasoningId = reasoningIdRef.current;
             if (!reasoningId) {
@@ -368,6 +378,7 @@ export function App(): React.ReactElement {
           break;
         }
         case 'plan': {
+          if (!isCurrentRunSession()) break;
           const steps = event.steps.length
             ? event.steps.map((step, index) => `${index + 1}. ${step}`).join('\n')
             : 'No explicit plan was produced.';
@@ -383,6 +394,7 @@ export function App(): React.ReactElement {
           break;
         }
         case 'tool-start': {
+          if (!isCurrentRunSession()) break;
           streamingIdRef.current = null;
           reasoningIdRef.current = null;
           setMessages((previous) => [
@@ -399,6 +411,7 @@ export function App(): React.ReactElement {
           break;
         }
         case 'tool-result':
+          if (!isCurrentRunSession()) break;
           setMessages((previous) =>
             previous.map((message) =>
               message.id === `tool-${event.id}`
@@ -408,34 +421,39 @@ export function App(): React.ReactElement {
           );
           break;
         case 'notice':
+          if (!isCurrentRunSession()) break;
           setMessages((previous) => [
             ...previous,
             { id: `notice-${Date.now()}`, role: 'notice' as const, content: event.message },
           ]);
           break;
         case 'usage':
+          if (!isCurrentRunSession()) break;
           setUsage(event.usage);
           break;
         case 'done': {
-          setMessages((previous) => {
-            const finished = previous.map((message) =>
-              message.streaming ? { ...message, streaming: false } : message,
-            );
-            if (!hadAssistantTextRef.current && event.content.trim()) {
-              return [
-                ...finished,
-                {
-                  id: `final-${messageCounter.current}-${Date.now()}`,
-                  role: 'assistant' as const,
-                  content: event.content,
-                  createdAt: new Date().toISOString(),
-                },
-              ];
-            }
-            return finished;
-          });
-          setUsage(event.usage);
+          if (isCurrentRunSession()) {
+            setMessages((previous) => {
+              const finished = previous.map((message) =>
+                message.streaming ? { ...message, streaming: false } : message,
+              );
+              if (!hadAssistantTextRef.current && event.content.trim()) {
+                return [
+                  ...finished,
+                  {
+                    id: `final-${messageCounter.current}-${Date.now()}`,
+                    role: 'assistant' as const,
+                    content: event.content,
+                    createdAt: new Date().toISOString(),
+                  },
+                ];
+              }
+              return finished;
+            });
+            setUsage(event.usage);
+          }
           setBusy(false);
+          setRunningSession(null);
           activeRequestRef.current = null;
           streamingIdRef.current = null;
           reasoningIdRef.current = null;
@@ -446,11 +464,14 @@ export function App(): React.ReactElement {
           break;
         }
         case 'error':
-          setMessages((previous) => [
-            ...previous.map((message) => (message.streaming ? { ...message, streaming: false } : message)),
-            { id: `error-${Date.now()}`, role: 'error' as const, content: event.message },
-          ]);
+          if (isCurrentRunSession()) {
+            setMessages((previous) => [
+              ...previous.map((message) => (message.streaming ? { ...message, streaming: false } : message)),
+              { id: `error-${Date.now()}`, role: 'error' as const, content: event.message },
+            ]);
+          }
           setBusy(false);
+          setRunningSession(null);
           activeRequestRef.current = null;
           streamingIdRef.current = null;
           reasoningIdRef.current = null;
@@ -463,7 +484,7 @@ export function App(): React.ReactElement {
       }
     });
     return unsubscribe;
-  }, [refreshLastRun, refreshSessions, refreshStatus, setBusy]);
+  }, [refreshLastRun, refreshSessions, refreshStatus, setBusy, setRunningSession]);
 
   useEffect(() => {
     const unsubscribe = window.nero.chat.onApproval((envelope: ApprovalEnvelope) => {
@@ -495,6 +516,7 @@ export function App(): React.ReactElement {
         }
         const requestId = crypto.randomUUID();
         activeRequestRef.current = requestId;
+        setRunningSession(session.id);
         streamingIdRef.current = null;
         reasoningIdRef.current = null;
         hadAssistantTextRef.current = false;
@@ -527,6 +549,7 @@ export function App(): React.ReactElement {
         });
       } catch (error) {
         setBusy(false);
+        setRunningSession(null);
         activeRequestRef.current = null;
         setMessages((previous) => [
           ...previous,
@@ -538,7 +561,7 @@ export function App(): React.ReactElement {
         ]);
       }
     },
-    [refreshSessions, setBusy],
+    [refreshSessions, setBusy, setRunningSession],
   );
 
   const stop = useCallback(async () => {
@@ -546,11 +569,12 @@ export function App(): React.ReactElement {
     if (!requestId) return;
     await window.nero.chat.cancel(requestId);
     setBusy(false);
+    setRunningSession(null);
     streamingIdRef.current = null;
     reasoningIdRef.current = null;
     hadAssistantTextRef.current = false;
     activeRequestRef.current = null;
-  }, [setBusy]);
+  }, [setBusy, setRunningSession]);
 
   const changeMode = useCallback(
     async (next: Mode) => {
@@ -759,6 +783,7 @@ export function App(): React.ReactElement {
         onView={setView}
         sessions={sessions}
         currentSessionId={currentSession?.id}
+        runningSessionId={runningSessionId}
         onSelect={(session) => void openSession(session)}
         onNew={() => void newSession()}
         onDelete={(session) => void deleteSession(session)}
