@@ -66,6 +66,7 @@ export function SettingsView(props: {
   const [notice, setNotice] = useState<string>('');
   const [busyId, setBusyId] = useState<string>('');
   const [approvalRules, setApprovalRules] = useState<ApprovalRule[]>([]);
+  const [tab, setTab] = useState<'engine' | 'search' | 'browser' | 'approvals' | 'mcp' | 'providers' | 'paths'>('engine');
 
   const loadApprovalRules = async (): Promise<void> => {
     try {
@@ -297,6 +298,39 @@ export function SettingsView(props: {
 
       {notice ? <div className="card-note" role="status">{notice}</div> : null}
 
+      <div className="settings-layout">
+        <nav className="settings-nav">
+          {(
+            [
+              { id: 'engine', label: 'Engine & general', glyph: '⚙' },
+              { id: 'search', label: 'Web search', glyph: '🔎' },
+              { id: 'browser', label: 'Browser & vision', glyph: '🌐' },
+              { id: 'approvals', label: 'Approvals', glyph: '🛡' },
+              { id: 'mcp', label: 'MCP servers', glyph: '⬡' },
+              { id: 'providers', label: 'Providers', glyph: '🖧' },
+              { id: 'paths', label: 'Paths', glyph: '🗂' },
+            ] as Array<{ id: typeof tab; label: string; glyph: string }>
+          ).map((item) => (
+            <button
+              key={item.id}
+              className={`settings-nav-item ${tab === item.id ? 'active' : ''}`}
+              onClick={() => setTab(item.id)}
+            >
+              <span className="settings-nav-glyph">{item.glyph}</span>
+              <span>{item.label}</span>
+              {item.id === 'mcp' && props.status.mcp.some((s) => s.state === 'auth-required') ? (
+                <span className="settings-nav-badge">!</span>
+              ) : null}
+              {item.id === 'approvals' && approvalRules.length > 0 ? (
+                <span className="settings-nav-badge">{approvalRules.length}</span>
+              ) : null}
+            </button>
+          ))}
+        </nav>
+
+        <div className="settings-content">
+
+      {tab === 'engine' ? (
       <section className="card">
         <div className="card-title">Engine</div>
         <div className="kv-grid">
@@ -397,7 +431,9 @@ export function SettingsView(props: {
           </button>
         </div>
       </section>
+      ) : null}
 
+      {tab === 'search' ? (
       <section className="card">
         <div className="card-title">Web search</div>
         <p className="card-note">
@@ -494,7 +530,9 @@ export function SettingsView(props: {
           </button>
         </div>
       </section>
+      ) : null}
 
+      {tab === 'browser' ? (
       <section className="card">
         <div className="card-title">Browser &amp; vision</div>
         <p className="card-note">
@@ -694,7 +732,9 @@ export function SettingsView(props: {
           </button>
         </div>
       </section>
+      ) : null}
 
+      {tab === 'approvals' ? (
       <section className="card">
         <div className="card-title">
           Remembered approvals <span className="count">{approvalRules.length}</span>
@@ -749,7 +789,9 @@ export function SettingsView(props: {
           </div>
         ) : null}
       </section>
+      ) : null}
 
+      {tab === 'mcp' ? (
       <section className="card">
         <div className="card-title">
           MCP servers <span className="count">{props.status.mcp.length}</span>
@@ -804,7 +846,9 @@ export function SettingsView(props: {
           </button>
         </div>
       </section>
+      ) : null}
 
+      {tab === 'providers' ? (
       <section className="card">
         <div className="card-title">Providers</div>
         <p className="card-note">
@@ -929,7 +973,10 @@ export function SettingsView(props: {
           <p className="card-note">9Router preset: ID <code>9router</code>, Base URL <code>http://localhost:20128/v1</code>, model <code>auto</code> (or a combo like <code>cc/claude-opus-4-7</code>).</p>
         </div>
       </section>
+      ) : null}
 
+      {tab === 'paths' ? (
+        <>
       <section className="card">
         <div className="card-title">Paths</div>
         <ul className="list paths">
@@ -959,6 +1006,11 @@ export function SettingsView(props: {
           It exposes Telegram, Discord, the HTTP API and the same scheduler against the same local data directory.
         </p>
       </section>
+        </>
+      ) : null}
+
+        </div>
+      </div>
     </div>
   );
 }
