@@ -50,6 +50,8 @@ export function SettingsView(props: {
   onReloadMcp: () => Promise<void>;
   notifyBackground: boolean;
   onToggleNotifyBackground: (value: boolean) => void;
+  theme: 'dark' | 'light';
+  onToggleTheme: (theme: 'dark' | 'light') => void;
 }): React.ReactElement {
   const paths = props.status.paths;
   const rows: Array<{ label: string; value: string }> = [
@@ -360,6 +362,13 @@ export function SettingsView(props: {
             >
               <option value="true">On</option>
               <option value="false">Off</option>
+            </select>
+          </label>
+          <label className="checkbox-row">
+            <span>Theme</span>
+            <select value={props.theme} onChange={(e) => props.onToggleTheme(e.target.value as 'dark' | 'light')}>
+              <option value="dark">Dark</option>
+              <option value="light">Light</option>
             </select>
           </label>
           <label>

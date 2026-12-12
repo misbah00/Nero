@@ -146,6 +146,13 @@ export function App(): React.ReactElement {
       return true;
     }
   });
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return window.localStorage.getItem('nero.theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const streamingIdRef = useRef<string | null>(null);
   const reasoningIdRef = useRef<string | null>(null);
   const hadAssistantTextRef = useRef(false);
@@ -168,6 +175,16 @@ export function App(): React.ReactElement {
     setNotice(text);
     if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
     noticeTimer.current = window.setTimeout(() => setNotice(null), 4200);
+  }, []);
+
+  const changeTheme = useCallback((next: 'dark' | 'light') => {
+    setTheme(next);
+    document.documentElement.setAttribute('data-theme', next);
+    try {
+      window.localStorage.setItem('nero.theme', next);
+    } catch {
+      // Best-effort; the preference just resets on next launch.
+    }
   }, []);
 
   const refreshStatus = useCallback(async () => {
@@ -953,6 +970,8 @@ export function App(): React.ReactElement {
                   // Best-effort; the preference just resets on next launch.
                 }
               }}
+              theme={theme}
+              onToggleTheme={(next) => changeTheme(next)}
             />
           ) : null}
         </div>
