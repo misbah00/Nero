@@ -56,12 +56,22 @@ export interface LearningDependencies {
   logger: Logger;
 }
 
+/** Normalize text so near-duplicate memories compare equal. */
+function normalizeMemoryText(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, ' ').replace(/[.!?]+$/g, '').trim();
+}
+
 function formatTranscript(messages: StoredMessage[], options: { includeTools: boolean }): string {
-  const output: string[] = [];
+  const selected: string[] = [];
   let budget = 22_000;
 
-  for (const message of messages) {
+  // Walk newest -> oldest so the most recent turns (where the user's current
+  // preferences live) always survive truncation, then restore chronological order.
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (!message) continue;
     if (message.role === 'tool' && !options.includeTools) continue;
+
     let text: string;
     if (message.role === 'tool') {
       text = `TOOL ${message.name ?? ''} RESULT: ${truncate(message.content, 600)}`;
@@ -74,11 +84,19 @@ function formatTranscript(messages: StoredMessage[], options: { includeTools: bo
       text = `USER: ${truncate(message.content, 2500)}`;
     }
 
-    if (text.length > budget || output.length >= 40) break;
-    output.push(text);
+    if (selected.length >= 40) break;
+    if (text.length > budget) {
+      // Keep a clipped tail of this message instead of dropping the transcript.
+      const clipped = truncate(text, budget);
+      if (clipped.trim()) selected.push(clipped);
+      break;
+    }
+    selected.push(text);
     budget -= text.length;
+    if (budget <= 0) break;
   }
-  return output.join('\n\n');
+
+  return selected.reverse().join('\n\n');
 }
 
 export class LearningService {
@@ -89,21 +107,24 @@ export class LearningService {
    * skill extraction. Never throws into the chat loop.
    */
   async learn(input: LearningInput): Promise<void> {
-    if (!this.deps.config.memory.autoCapture && !this.deps.config.userModel.enabled) return;
+    const wantsMemory = this.deps.config.memory.enabled && this.deps.config.memory.autoCapture;
+    const wantsUserModel = this.deps.config.userModel.enabled;
+    const skillThreshold = this.deps.config.skills.autoCreateAfterTools;
+    const wantsSkill =
+      this.deps.config.skills.enabled &&
+      this.deps.config.skills.autoCreate &&
+      skillThreshold > 0 &&
+      input.toolCount >= skillThreshold;
+
+    // Skills-only configurations must still learn; the engine gate already allows them.
+    if (!wantsMemory && !wantsUserModel && !wantsSkill) return;
     if (!input.successful) return;
 
     const tasks: Array<Promise<void>> = [];
-    if (this.deps.config.memory.autoCapture || this.deps.config.userModel.enabled) {
+    if (wantsMemory || wantsUserModel) {
       tasks.push(this.extractMemoriesAndUser(input));
     }
-
-    const skillThreshold = this.deps.config.skills.autoCreateAfterTools;
-    if (
-      this.deps.config.skills.enabled &&
-      this.deps.config.skills.autoCreate &&
-      input.toolCount >= skillThreshold &&
-      skillThreshold > 0
-    ) {
+    if (wantsSkill) {
       tasks.push(this.extractSkill(input));
     }
 
@@ -140,13 +161,14 @@ export class LearningService {
       return;
     }
 
-    if (this.deps.config.memory.autoCapture) {
+    if (this.deps.config.memory.enabled && this.deps.config.memory.autoCapture) {
       for (const raw of (parsed.memories ?? []).slice(0, 5)) {
         const content = typeof raw.content === 'string' ? raw.content.trim() : '';
         if (content.length < 8) continue;
         const kind = VALID_KINDS.has(raw.kind ?? '') ? (raw.kind as ExtractedMemory['kind']) : 'fact';
-        const existing = this.deps.memory.store.searchKeyword(content, 3);
-        if (existing.some((entry) => entry.content.toLowerCase() === content.toLowerCase())) continue;
+        const normalized = normalizeMemoryText(content);
+        const existing = this.deps.memory.store.searchKeyword(content, 5);
+        if (existing.some((entry) => normalizeMemoryText(entry.content) === normalized)) continue;
         try {
           await this.deps.memory.remember({
             content,
@@ -205,8 +227,12 @@ export class LearningService {
     if (!name || !description || content.length < 80) return;
 
     const existing = this.deps.skills.get(name);
-    if (existing?.source === 'manual') {
-      this.deps.logger.debug('Skipping auto skill that would overwrite a manual skill', { name });
+    if (existing && existing.source !== 'auto') {
+      // Never let background extraction clobber a manual, imported or builtin skill.
+      this.deps.logger.debug('Skipping auto skill that would overwrite a non-auto skill', {
+        name,
+        source: existing.source,
+      });
       return;
     }
 

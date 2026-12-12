@@ -996,21 +996,24 @@ export class NeroEngine {
   // ── Learning ────────────────────────────────────────────────────────────
 
   private handleRunComplete(completion: RunCompletion): void {
-    if (!this.config.memory.enabled && !this.config.userModel.enabled && !this.config.skills.autoCreate) {
-      return;
-    }
+    const memoryLearning = this.config.memory.enabled && this.config.memory.autoCapture;
+    const userLearning = this.config.userModel.enabled;
+    const skillLearning = this.config.skills.enabled && this.config.skills.autoCreate;
+    if (!memoryLearning && !userLearning && !skillLearning) return;
     const messages = this.sessions.getMessages(completion.sessionId, 80);
     const userTurns = messages.filter((message) => message.role === 'user').length;
     const explicitCue = /\b(remember|preference|i prefer|my name|i use|we use|always|never|goal)\b/i.test(
       completion.userInput,
     );
     const skillThreshold = this.config.skills.autoCreateAfterTools;
-    const complexTask = skillThreshold > 0 && completion.toolCount >= skillThreshold;
+    const complexTask = skillLearning && skillThreshold > 0 && completion.toolCount >= skillThreshold;
     const dueForUpdate =
+      userLearning &&
       this.config.userModel.updateEveryTurns > 0 &&
       userTurns % this.config.userModel.updateEveryTurns === 0;
+    const memoryCue = memoryLearning && explicitCue;
 
-    if (!dueForUpdate && !explicitCue && !complexTask) return;
+    if (!dueForUpdate && !memoryCue && !complexTask) return;
     if (this.learningSessions.has(completion.sessionId)) return;
 
     this.learningSessions.add(completion.sessionId);
