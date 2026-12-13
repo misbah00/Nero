@@ -21,11 +21,13 @@ import {
   MainHeader,
   PROMPT_MAX_ROWS,
   PromptInput,
+  SIDEBAR_TOP_ROWS,
   Sidebar,
   StaticItemView,
   Welcome,
   fit,
   layoutInput,
+  sidebarStartIndex,
   type DistributiveOmit,
   type StaticItem,
 } from './components.js';
@@ -242,6 +244,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const followingRef = useRef(true);
   const pageStepRef = useRef(6);
   const mouseHandlerRef = useRef<(lines: number) => void>(() => {});
+  const clickHandlerRef = useRef<(x: number, y: number) => void>(() => {});
   const contentRef = useRef<DOMElement | null>(null);
   const contentMetrics = useBoxMetrics(contentRef);
   const { stdin } = useStdin();
@@ -317,14 +320,39 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   });
 
   useEffect(() => {
+    clickHandlerRef.current = (x, y) => {
+      if (paletteOpen || approval || busyRef.current) return;
+      const sidebarWidth = Math.min(36, Math.max(24, Math.floor(width * 0.25)));
+      const full = sidebarVisible && sidebarFocused && width < 96;
+      const inline = sidebarVisible && !full;
+      if (!full && !inline) return;
+      if (inline && x >= sidebarWidth) return;
+      const sidebarHeight = full ? height - 1 : height;
+      const slotCount = Math.max(1, sidebarHeight - 13);
+      const row = y - SIDEBAR_TOP_ROWS;
+      if (row < 0 || row >= slotCount) return;
+      const start = sidebarStartIndex(sessions.length, sidebarIndex, slotCount);
+      const target = sessions[start + row];
+      if (target) loadSession(target);
+    };
+  });
+
+  useEffect(() => {
     stdout.write('\x1b[?1000h\x1b[?1006h');
     const onData = (chunk: Buffer | string): void => {
       const text = chunk.toString();
-      for (const match of text.matchAll(/\x1b\[<(\d+);\d+;\d+[Mm]/g)) {
+      for (const match of text.matchAll(/\x1b\[<(\d+);(\d+);(\d+)([Mm])/g)) {
         const button = Number(match[1]);
-        if ((button & 64) === 0) continue;
-        const up = (button & 1) === 0;
-        mouseHandlerRef.current(up ? 3 : -3);
+        const x = Number(match[2]) - 1;
+        const y = Number(match[3]) - 1;
+        if ((button & 64) !== 0) {
+          const up = (button & 1) === 0;
+          mouseHandlerRef.current(up ? 3 : -3);
+          continue;
+        }
+        if (match[4] === 'M' && (button & 3) === 0) {
+          clickHandlerRef.current(x, y);
+        }
       }
     };
     stdin.on('data', onData);
@@ -557,7 +585,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             ...COMMANDS.map((entry) => `  ${entry.name.padEnd(12)} ${entry.description}`),
             '',
             'Keys: enter send · shift+enter newline · ctrl+k command palette · ctrl+b sessions',
-            'mouse wheel or pageup/pagedown scrolls the transcript',
+            'click a session in the sidebar to open it · mouse wheel or pageup/pagedown scrolls',
             'ctrl+t or shift+tab toggles plan/build · esc cancels · ctrl+c exits',
             'Attach files with /attach <path> (repeatable); /detach clears the staged list.',
             'Plan mode requires approval for every write or shell command. Build mode has full autonomy.',

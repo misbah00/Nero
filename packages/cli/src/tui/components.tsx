@@ -54,6 +54,23 @@ function ModePill({ mode }: { mode: Mode }): React.ReactElement {
   );
 }
 
+export const SIDEBAR_TOP_ROWS = 5;
+
+export function sidebarStartIndex(
+  sessionCount: number,
+  selectedIndex: number,
+  slotCount: number,
+): number {
+  if (sessionCount <= 0) return 0;
+  const selected = Math.max(0, Math.min(selectedIndex, sessionCount - 1));
+  let start = 0;
+  if (selected >= slotCount) start = selected - slotCount + 1;
+  if (start + slotCount > sessionCount) {
+    start = Math.max(0, sessionCount - slotCount);
+  }
+  return start;
+}
+
 export function Sidebar(props: {
   width: number;
   height: number;
@@ -71,11 +88,7 @@ export function Sidebar(props: {
   const contentWidth = Math.max(8, props.width - (props.fullWidth ? 2 : 3));
   const slotCount = Math.max(1, props.height - 13);
   const selected = Math.max(0, Math.min(props.selectedIndex, props.sessions.length - 1));
-  let start = 0;
-  if (selected >= slotCount) start = selected - slotCount + 1;
-  if (start + slotCount > props.sessions.length) {
-    start = Math.max(0, props.sessions.length - slotCount);
-  }
+  const start = sidebarStartIndex(props.sessions.length, props.selectedIndex, slotCount);
   const visible = props.sessions.slice(start, start + slotCount);
 
   return (
