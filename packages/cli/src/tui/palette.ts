@@ -9,4 +9,10 @@ export const palette = {
   cyan: '#6cc9e8',
   blue: '#7aa2f7',
   purple: '#bb9af7',
+  /** Subtle hover/selection background. */
+  surface: '#1a1f27',
+  /** Hairline borders. */
+  border: '#2a303a',
+  /** Bright border for focused elements. */
+  borderActive: '#3b4350',
 } as const;

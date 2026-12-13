@@ -44,6 +44,7 @@ export async function launchTui(program: Command, options: ChatOptions = {}): Pr
     {
       exitOnCtrlC: false,
       patchConsole: false,
+      alternateScreen: true,
     },
   );
 

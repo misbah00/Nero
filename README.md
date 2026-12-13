@@ -109,7 +109,7 @@ Inside the TUI:
 | `/init` | Create a `NERO.md` project template |
 | `/clear`, `/quit` | Clear the transcript, exit |
 
-`Shift+Tab` toggles Build/Plan. `Esc` cancels the current run. `Ctrl+C` exits.
+`Ctrl+K` opens the command palette, `Ctrl+B` browses sessions, `PageUp`/`PageDown` scroll the transcript, and `Shift+Enter` inserts a newline. `Shift+Tab` (or `Ctrl+T`) toggles Build/Plan. `Esc` cancels the current run. `Ctrl+C` exits.
 
 Headless usage:
 

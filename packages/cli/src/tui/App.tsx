@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Box, Static, Text, useApp, useInput } from 'ink';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Box, Text, useApp, useInput, useWindowSize } from 'ink';
 import {
   type AgentEvent,
   type ApprovalDecision,
@@ -12,21 +12,22 @@ import {
   humanizeCron,
   tailLines,
 } from '@nero/core';
-import { Markdown, palette } from './Markdown.js';
+import { palette } from './Markdown.js';
 import {
   ApprovalPanel,
-  AssistantMessage,
-  ErrorMessage,
-  Header,
-  HintBar,
-  Notice,
+  CommandPalette,
+  Divider,
+  Footer,
+  MainHeader,
+  PROMPT_MAX_ROWS,
   PromptInput,
+  Sidebar,
   StaticItemView,
-  UserMessage,
-  StepProgress,
   Welcome,
-  type StaticItem,
+  fit,
+  layoutInput,
   type DistributiveOmit,
+  type StaticItem,
 } from './components.js';
 import { summarizeToolArgs } from '../format.js';
 import { initializeNero } from '../init.js';
@@ -46,7 +47,7 @@ const COMMANDS: Array<{ name: string; description: string }> = [
   { name: '/mode', description: 'switch build / plan mode' },
   { name: '/model', description: 'show or switch provider/model' },
   { name: '/new', description: 'start a fresh session' },
-  { name: '/sessions', description: 'list recent sessions' },
+  { name: '/sessions', description: 'browse recent sessions' },
   { name: '/search', description: 'search sessions and messages' },
   { name: '/undo', description: 'restore files changed by the last run' },
   { name: '/attach', description: 'attach a file to the next message' },
@@ -65,6 +66,17 @@ const COMMANDS: Array<{ name: string; description: string }> = [
   { name: '/clear', description: 'clear the transcript view' },
   { name: '/quit', description: 'exit Nero' },
 ];
+
+/** Commands that are safe to run directly from the palette; the rest fill the prompt. */
+const PALETTE_EXECUTES = new Set([
+  '/help',
+  '/sessions',
+  '/memory',
+  '/skills',
+  '/schedules',
+  '/mcp',
+  '/status',
+]);
 
 function itemsFromMessages(engine: NeroEngine, sessionId: string): StaticItem[] {
   let messages: StoredMessage[];
@@ -109,12 +121,75 @@ function safeJson(raw: string): unknown {
   }
 }
 
-function now(): string {
-  return new Date().toISOString();
+function wrappedLines(text: string, width: number): number {
+  const safe = Math.max(1, width);
+  let total = 0;
+  for (const line of text.split('\n')) {
+    total += Math.max(1, Math.ceil(line.length / safe));
+  }
+  return total;
+}
+
+function estimateItemHeight(item: StaticItem, width: number): number {
+  switch (item.type) {
+    case 'user':
+      return 1 + wrappedLines(item.text, width);
+    case 'assistant':
+      return 2 + wrappedLines(item.text, width);
+    case 'notice':
+      return wrappedLines(item.text, width);
+    case 'error':
+      return 1 + wrappedLines(item.text, width);
+    case 'tool': {
+      const lines = item.output ? item.output.replace(/\r/g, '').split('\n') : [];
+      const shown = Math.min(6, lines.length);
+      return 2 + shown + (lines.length > 6 ? 1 : 0);
+    }
+    case 'plan': {
+      const steps = item.steps.reduce(
+        (sum, step) => sum + wrappedLines(step, Math.max(10, width - 4)),
+        0,
+      );
+      return 3 + steps;
+    }
+  }
+}
+
+function transcriptWindow(
+  items: StaticItem[],
+  width: number,
+  height: number,
+  scrollLines: number,
+): Array<{ item: StaticItem; trimBottom: number }> {
+  const entries: Array<{ item: StaticItem; trimBottom: number }> = [];
+  let skip = Math.max(0, scrollLines);
+  let used = 0;
+
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (!item) continue;
+    const itemHeight = estimateItemHeight(item, width);
+    if (skip >= itemHeight) {
+      skip -= itemHeight;
+      continue;
+    }
+    const trimBottom = skip;
+    skip = 0;
+    entries.push({ item, trimBottom });
+    used += Math.max(1, itemHeight - trimBottom);
+    if (used >= height) break;
+  }
+
+  return entries.reverse();
 }
 
 export function Tui({ engine, initialSessionId, initialMode, initialModel }: TuiProps): React.ReactElement {
   const { exit } = useApp();
+  const { columns, rows } = useWindowSize();
+  const width = Math.max(30, columns);
+  const height = Math.max(12, rows);
+  const pageStep = Math.max(3, height - 13);
+
   const boot = useRef<{
     session: Session;
     items: StaticItem[];
@@ -143,7 +218,6 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
 
   const [session, setSession] = useState(boot.current.session);
   const [items, setItems] = useState<StaticItem[]>(boot.current.items);
-  const [staticKey, setStaticKey] = useState(0);
   const [mode, setMode] = useState<Mode>(boot.current.mode);
   const [model, setModel] = useState(boot.current.model);
   const [input, setInput] = useState('');
@@ -159,6 +233,20 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const [usage, setUsage] = useState<{ tokens: number; steps: number } | null>(null);
   const [exitArmed, setExitArmed] = useState(false);
   const [spinnerFrame, setSpinnerFrame] = useState(0);
+  const [scrollLines, setScrollLines] = useState(0);
+  const [sessions, setSessions] = useState<Session[]>(() => {
+    try {
+      return engine.listSessions({ limit: 40 });
+    } catch {
+      return [];
+    }
+  });
+  const [sidebarVisible, setSidebarVisible] = useState(columns >= 100);
+  const [sidebarFocused, setSidebarFocused] = useState(false);
+  const [sidebarIndex, setSidebarIndex] = useState(0);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState('');
+  const [paletteIndex, setPaletteIndex] = useState(0);
 
   const sessionRef = useRef(session);
   const modeRef = useRef(mode);
@@ -172,7 +260,10 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const itemCounter = useRef(0);
   const exitTimer = useRef<NodeJS.Timeout | null>(null);
   const mountedRef = useRef(true);
-  const createdSessionRef = useRef(boot.current.createdSession);
+  const createdSessionIdsRef = useRef<Set<string>>(
+    boot.current.createdSession ? new Set([boot.current.session.id]) : new Set(),
+  );
+  const maxScrollRef = useRef(0);
 
   useEffect(() => {
     sessionRef.current = session;
@@ -199,6 +290,33 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     const timer = setInterval(() => setSpinnerFrame((frame) => (frame + 1) % SPINNER.length), 90);
     return () => clearInterval(timer);
   }, [busy, approval]);
+
+  useEffect(() => {
+    refreshSessions();
+  }, [session.id, session.title, session.updatedAt]);
+
+  useEffect(() => {
+    if (sidebarFocused) return;
+    const index = sessions.findIndex((entry) => entry.id === session.id);
+    if (index >= 0) setSidebarIndex(index);
+  }, [sessions, session.id, sidebarFocused]);
+
+  useEffect(() => {
+    if (columns < 96 && sidebarVisible && !sidebarFocused) setSidebarVisible(false);
+  }, [columns, sidebarVisible, sidebarFocused]);
+
+  useEffect(() => {
+    function onSigint(): void {
+      abortRef.current?.abort();
+      approvalResolveRef.current?.(false);
+      discardEmptySession(sessionRef.current.id);
+      exit();
+    }
+    process.once('SIGINT', onSigint);
+    return () => {
+      process.removeListener('SIGINT', onSigint);
+    };
+  }, [engine, exit]);
 
   function setBusy(value: boolean): void {
     busyRef.current = value;
@@ -246,6 +364,9 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   function requestApproval(request: ApprovalRequest): Promise<boolean | ApprovalDecision> {
     return new Promise<boolean | ApprovalDecision>((resolve) => {
       approvalResolveRef.current = resolve;
+      setPaletteOpen(false);
+      setSidebarFocused(false);
+      setScrollLines(0);
       setApproval(request);
     });
   }
@@ -263,15 +384,27 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     exitTimer.current = setTimeout(() => setExitArmed(false), 2200);
   }
 
+  function discardEmptySession(id: string): void {
+    if (!createdSessionIdsRef.current.has(id)) return;
+    const current = engine.getSession(id);
+    if (current && (current.messageCount ?? 0) === 0) engine.deleteSession(id);
+    createdSessionIdsRef.current.delete(id);
+  }
+
   function exitApp(): void {
     abortRef.current?.abort();
     approvalResolveRef.current?.(false);
     approvalResolveRef.current = null;
-    if (createdSessionRef.current) {
-      const current = engine.getSession(sessionRef.current.id);
-      if (current && (current.messageCount ?? 0) === 0) engine.deleteSession(current.id);
-    }
+    discardEmptySession(sessionRef.current.id);
     exit();
+  }
+
+  function refreshSessions(): void {
+    try {
+      setSessions(engine.listSessions({ limit: 40 }));
+    } catch {
+      // Session listing is cosmetic; never let it break the UI.
+    }
   }
 
   function changeMode(next: Mode, announce = true): void {
@@ -282,21 +415,30 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     if (announce) addItem({ type: 'notice', text: `Switched to ${next} mode.` });
   }
 
-  function loadSession(next: Session): void {
-    const loaded = itemsFromMessages(engine, next.id);
+  function loadSession(nextSession: Session): void {
+    if (nextSession.id === sessionRef.current.id) {
+      setSidebarFocused(false);
+      if (width < 96) setSidebarVisible(false);
+      return;
+    }
+    const target = engine.getSession(nextSession.id) ?? nextSession;
+    discardEmptySession(sessionRef.current.id);
+    const loaded = itemsFromMessages(engine, target.id);
     setItems(loaded);
-    setStaticKey((key) => key + 1);
-    setSession(next);
-    sessionRef.current = next;
-    modeRef.current = next.mode;
-    setMode(next.mode);
+    setSession(target);
+    sessionRef.current = target;
+    modeRef.current = target.mode;
+    setMode(target.mode);
     setUsage(null);
     setLive('', '');
     setActiveTool(null);
-    addItem({
-      type: 'notice',
-      text: `Resumed “${next.title}” (${next.id}) · ${loaded.filter((item) => item.type === 'user' || item.type === 'assistant').length} visible messages`,
-    });
+    activeToolRef.current = null;
+    setScrollLines(0);
+    setSidebarFocused(false);
+    if (width < 96) setSidebarVisible(false);
+    const index = sessions.findIndex((entry) => entry.id === target.id);
+    setSidebarIndex(index >= 0 ? index : 0);
+    refreshSessions();
   }
 
   async function withBusy(fn: () => Promise<void>): Promise<void> {
@@ -309,6 +451,66 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     } finally {
       setBusy(false);
     }
+  }
+
+  function closeSidebar(): void {
+    setSidebarFocused(false);
+    if (width < 96) setSidebarVisible(false);
+  }
+
+  function toggleSidebar(): void {
+    setPaletteOpen(false);
+    if (sidebarVisible && sidebarFocused) {
+      setSidebarFocused(false);
+      if (width < 96) setSidebarVisible(false);
+      return;
+    }
+    const index = sessions.findIndex((entry) => entry.id === sessionRef.current.id);
+    setSidebarIndex(index >= 0 ? index : 0);
+    if (sidebarVisible) {
+      setSidebarFocused(true);
+      return;
+    }
+    setSidebarVisible(true);
+    setSidebarFocused(true);
+  }
+
+  function openSidebarSelection(): void {
+    const target = sessions[Math.max(0, Math.min(sidebarIndex, sessions.length - 1))];
+    if (!target) return;
+    if (target.id === sessionRef.current.id) {
+      closeSidebar();
+      return;
+    }
+    loadSession(target);
+  }
+
+  function scrollBy(lines: number): void {
+    setScrollLines((previous) =>
+      Math.max(0, Math.min(maxScrollRef.current, previous + lines)),
+    );
+  }
+
+  function openPalette(): void {
+    if (busyRef.current || approval) return;
+    setPaletteQuery('');
+    setPaletteIndex(0);
+    setSidebarFocused(false);
+    setPaletteOpen(true);
+  }
+
+  function choosePaletteCommand(): void {
+    const command = filteredCommands[Math.max(0, Math.min(paletteIndex, filteredCommands.length - 1))];
+    if (!command) return;
+    setPaletteOpen(false);
+    setScrollLines(0);
+    if (PALETTE_EXECUTES.has(command.name)) {
+      void handleSlash(command.name);
+      return;
+    }
+    const next = `${command.name} `;
+    setInput(next);
+    setCursor(next.length);
   }
 
   async function handleSlash(raw: string): Promise<void> {
@@ -325,7 +527,8 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             'Commands:',
             ...COMMANDS.map((entry) => `  ${entry.name.padEnd(12)} ${entry.description}`),
             '',
-            'Keys: enter send · shift+enter newline · shift+tab or ctrl+t toggle mode · esc cancel · ctrl+c exit',
+            'Keys: enter send · shift+enter newline · ctrl+k command palette · ctrl+b sessions',
+            'ctrl+t or shift+tab toggles plan/build · pageup/pagedown scrolls history · esc cancels · ctrl+c exits',
             'Attach files with /attach <path> (repeatable); /detach clears the staged list.',
             'Plan mode requires approval for every write or shell command. Build mode has full autonomy.',
           ].join('\n'),
@@ -396,35 +599,34 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       }
       case '/new': {
         abortRef.current?.abort();
-        const next = engine.createSession({ title: 'New conversation', mode: modeRef.current, workspace: engine.paths.workspace });
-        createdSessionRef.current = true;
+        discardEmptySession(sessionRef.current.id);
+        const next = engine.createSession({
+          title: 'New conversation',
+          mode: modeRef.current,
+          workspace: engine.paths.workspace,
+        });
+        createdSessionIdsRef.current.add(next.id);
         sessionRef.current = next;
         setSession(next);
         setItems([]);
-        setStaticKey((key) => key + 1);
         setLive('', '');
+        setActiveTool(null);
+        activeToolRef.current = null;
         setUsage(null);
-        addItem({ type: 'notice', text: `New session ${next.id}.` });
+        setCursor(0);
+        setInput('');
+        setAttachments([]);
+        setScrollLines(0);
+        refreshSessions();
         return;
       }
       case '/sessions': {
-        const sessions = engine.listSessions({ limit: 12 });
-        if (sessions.length === 0) {
-          addItem({ type: 'notice', text: 'No sessions yet.' });
-          return;
-        }
-        addItem({
-          type: 'notice',
-          text: [
-            'Recent sessions:',
-            ...sessions.map(
-              (entry) =>
-                `  ${entry.id}  ${entry.mode.toUpperCase().padEnd(5)}  ${entry.title}  ${new Date(entry.updatedAt).toLocaleString()}`,
-            ),
-            '',
-            'Use /resume <id> to continue one.',
-          ].join('\n'),
-        });
+        const list = engine.listSessions({ limit: 40 });
+        setSessions(list);
+        const index = list.findIndex((entry) => entry.id === sessionRef.current.id);
+        setSidebarIndex(index >= 0 ? index : 0);
+        setSidebarVisible(true);
+        setSidebarFocused(true);
         return;
       }
       case '/search': {
@@ -873,7 +1075,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       }
       case '/clear': {
         setItems([]);
-        setStaticKey((key) => key + 1);
+        setScrollLines(0);
         return;
       }
       case '/quit':
@@ -891,6 +1093,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     setActiveTool(null);
     activeToolRef.current = null;
     setLive('', '');
+    setScrollLines(0);
     const controller = new AbortController();
     abortRef.current = controller;
     let gotTerminalEvent = false;
@@ -997,23 +1200,80 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     }
   }
 
-  useEffect(() => {
-    function onSigint(): void {
-      abortRef.current?.abort();
-      approvalResolveRef.current?.(false);
-      if (createdSessionRef.current) {
-        const current = engine.getSession(sessionRef.current.id);
-        if (current && (current.messageCount ?? 0) === 0) engine.deleteSession(current.id);
-      }
-      exit();
+  function submit(): void {
+    if (busyRef.current) return;
+    const value = input.trim();
+    if (!value && attachments.length === 0) return;
+    setInput('');
+    setCursor(0);
+    setScrollLines(0);
+    if (value) {
+      setHistory((previous) => [...previous, value]);
+      setHistoryIndex(-1);
     }
-    process.once('SIGINT', onSigint);
-    return () => {
-      process.removeListener('SIGINT', onSigint);
-    };
-  }, [engine, exit]);
+    setExitArmed(false);
+
+    if (value.startsWith('/')) {
+      void handleSlash(value);
+      return;
+    }
+
+    const pending = attachments;
+    setAttachments([]);
+    const notes = pending.map((attachment) => `\n📎 ${attachment.name ?? attachment.path}`).join('');
+    addItem({ type: 'user', text: `${value}${notes}` });
+    void runChat(value, pending);
+  }
+
+  const filteredCommands = useMemo(() => {
+    const query = paletteQuery.trim().toLowerCase();
+    if (!query) return COMMANDS;
+    return COMMANDS.filter(
+      (command) =>
+        command.name.toLowerCase().includes(query) ||
+        command.description.toLowerCase().includes(query),
+    );
+  }, [paletteQuery]);
 
   useInput((inputValue, key) => {
+    if (paletteOpen) {
+      if (key.escape || (key.ctrl && inputValue === 'k')) {
+        setPaletteOpen(false);
+        return;
+      }
+      if (key.ctrl && inputValue === 'c') {
+        setPaletteOpen(false);
+        if (exitArmed) exitApp();
+        else armExit();
+        return;
+      }
+      if (key.upArrow || (key.ctrl && inputValue === 'p')) {
+        setPaletteIndex((previous) => Math.max(0, previous - 1));
+        return;
+      }
+      if (key.downArrow || (key.ctrl && inputValue === 'n')) {
+        setPaletteIndex((previous) =>
+          Math.min(Math.max(0, filteredCommands.length - 1), previous + 1),
+        );
+        return;
+      }
+      if (key.return) {
+        choosePaletteCommand();
+        return;
+      }
+      if (key.backspace || key.delete) {
+        setPaletteQuery((previous) => previous.slice(0, -1));
+        setPaletteIndex(0);
+        return;
+      }
+      if (key.ctrl || key.meta || key.tab) return;
+      if (inputValue) {
+        setPaletteQuery((previous) => `${previous}${inputValue}`.slice(0, 50));
+        setPaletteIndex(0);
+      }
+      return;
+    }
+
     if (approval) {
       const answer = inputValue.toLowerCase();
       if (answer === 'y') {
@@ -1039,7 +1299,53 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       return;
     }
 
+    if (sidebarVisible && sidebarFocused) {
+      if (key.ctrl && inputValue === 'c') {
+        if (exitArmed) exitApp();
+        else armExit();
+        return;
+      }
+      if (key.escape || (key.ctrl && inputValue === 'b')) {
+        closeSidebar();
+        return;
+      }
+      if (key.ctrl && inputValue === 'k') {
+        closeSidebar();
+        openPalette();
+        return;
+      }
+      if (key.upArrow || (key.ctrl && inputValue === 'p')) {
+        setSidebarIndex((previous) => Math.min(Math.max(0, sessions.length - 1), previous - 1));
+        return;
+      }
+      if (key.downArrow || (key.ctrl && inputValue === 'n')) {
+        setSidebarIndex((previous) => Math.min(Math.max(0, sessions.length - 1), previous + 1));
+        return;
+      }
+      if (key.pageUp) {
+        setSidebarIndex((previous) => Math.max(0, previous - pageStep));
+        return;
+      }
+      if (key.pageDown) {
+        setSidebarIndex((previous) => Math.min(Math.max(0, sessions.length - 1), previous + pageStep));
+        return;
+      }
+      if (key.return) {
+        openSidebarSelection();
+        return;
+      }
+      return;
+    }
+
     if (busyRef.current) {
+      if (key.pageUp) {
+        scrollBy(pageStep);
+        return;
+      }
+      if (key.pageDown) {
+        scrollBy(-pageStep);
+        return;
+      }
       if (key.escape || (key.ctrl && inputValue === 'c')) {
         if (key.ctrl) {
           if (exitArmed) exitApp();
@@ -1051,16 +1357,33 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     }
 
     if (key.ctrl && inputValue === 'c') {
-      if (exitArmed) {
-        exitApp();
-      } else {
-        armExit();
-      }
+      if (exitArmed) exitApp();
+      else armExit();
+      return;
+    }
+
+    if (key.ctrl && inputValue === 'k') {
+      openPalette();
+      return;
+    }
+
+    if (key.ctrl && inputValue === 'b') {
+      toggleSidebar();
+      return;
+    }
+
+    if (key.pageUp) {
+      scrollBy(pageStep);
+      return;
+    }
+    if (key.pageDown) {
+      scrollBy(-pageStep);
       return;
     }
 
     if (key.escape) {
-      setExitArmed(false);
+      if (scrollLines > 0) setScrollLines(0);
+      else setExitArmed(false);
       return;
     }
 
@@ -1154,34 +1477,6 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     setCursor(cursor + inputValue.length);
   });
 
-  function submit(): void {
-    if (busyRef.current) return;
-    const value = input.trim();
-    if (!value && attachments.length === 0) return;
-    setInput('');
-    setCursor(0);
-    if (value) {
-      setHistory((previous) => [...previous, value]);
-      setHistoryIndex(-1);
-    }
-    setExitArmed(false);
-
-    if (value.startsWith('/')) {
-      void handleSlash(value);
-      return;
-    }
-
-    const pending = attachments;
-    setAttachments([]);
-    const notes = pending.map((attachment) => `\n📎 ${attachment.name ?? attachment.path}`).join('');
-    addItem({ type: 'user', text: `${value}${notes}` });
-    void runChat(value, pending);
-  }
-
-  const suggestions =
-    !busy && input.startsWith('/') && !input.includes(' ')
-      ? COMMANDS.filter((command) => command.name.startsWith(input.toLowerCase())).slice(0, 6)
-      : [];
   const spinner = SPINNER[spinnerFrame] ?? '⠋';
   const status = approval
     ? 'waiting for approval'
@@ -1190,99 +1485,278 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       : busy
         ? 'thinking'
         : 'idle';
-  const reasoningTail = liveReasoning ? tailLines(liveReasoning, 6) : '';
 
-  return (
-    <Box flexDirection="column">
-      <Header
-        mode={mode}
-        model={model}
-        sessionId={session.id}
-        workspace={session.workspace}
-        busy={busy || Boolean(approval)}
-        spinner={spinner}
-        status={status}
-      />
+  const sidebarWidth = Math.min(36, Math.max(24, Math.floor(width * 0.25)));
+  const sidebarFull = sidebarVisible && sidebarFocused && width < 96;
+  const sidebarInline = sidebarVisible && !sidebarFull;
+  const mainWidth = sidebarInline ? Math.max(30, width - sidebarWidth) : width;
+  const innerWidth = Math.max(20, mainWidth - 4);
 
-      <Static key={staticKey} items={items}>
-        {(item) => <StaticItemView key={item.id} item={item} />}
-      </Static>
-
-      {items.length === 0 && !liveText && !busy && !approval ? (
-        <Welcome workspace={session.workspace} />
-      ) : null}
-
-      {reasoningTail ? (
-        <Box marginTop={1} flexDirection="column">
-          <Text color={palette.faint}>thinking</Text>
-          <Text dimColor italic>
-            {reasoningTail}
-          </Text>
-        </Box>
-      ) : null}
-
-      {liveText ? (
-        <Box marginTop={1} flexDirection="column">
-          <Markdown text={liveText} streaming />
-          <Text color={palette.accent} bold>
-            ▌
-          </Text>
-        </Box>
-      ) : null}
-
-      {busy && !liveText && !approval ? (
-        <Box marginTop={1}>
-          <Text color={palette.accent}>{spinner} </Text>
-          <Text dimColor>{activeTool ? `running ${activeTool.name}` : 'thinking'}</Text>
-          {activeTool?.args ? <Text dimColor>{`  ${activeTool.args}`}</Text> : null}
-        </Box>
-      ) : null}
-
-      {approval ? (
-        <ApprovalPanel
-          action={approval.action}
-          summary={approval.summary}
-          detail={approval.detail}
-          diff={approval.diff}
-          risk={approval.risk}
-          canRemember={Boolean(approval.key)}
+  if (sidebarFull) {
+    return (
+      <Box width={width} height={height} flexDirection="column">
+        <Sidebar
+          width={width}
+          height={height - 1}
+          workspace={session.workspace}
+          mode={mode}
+          model={model}
+          sessions={sessions}
+          currentSessionId={session.id}
+          selectedIndex={sidebarIndex}
+          focused
+          busy={busy || Boolean(approval)}
+          tokens={usage?.tokens}
+          fullWidth
         />
-      ) : busy ? (
-        <Box marginTop={1}>
-          <Text dimColor>esc to cancel · Nero is working…</Text>
-        </Box>
-      ) : (
-        <>
-          {attachments.length > 0 ? (
-            <Box paddingLeft={2} marginTop={1}>
-              <Text color={palette.accent}>📎 </Text>
-              <Text dimColor>{attachments.map((attachment) => attachment.name ?? attachment.path).join(' · ')}</Text>
-            </Box>
-          ) : null}
-          <PromptInput value={input} cursor={cursor} />
-          {suggestions.length > 0 ? (
-            <Box flexDirection="column" paddingLeft={2} marginTop={0}>
-              {suggestions.map((command) => (
-                <Text key={command.name} dimColor>
-                  <Text color={palette.cyan}>{command.name.padEnd(12)}</Text> {command.description}
-                </Text>
-              ))}
-            </Box>
-          ) : null}
-        </>
-      )}
+        <Footer
+          left="↑↓ select · enter open · esc close · ctrl+k commands"
+          right={`${sessions.length} sessions`}
+          width={width}
+        />
+      </Box>
+    );
+  }
 
-      {usage?.steps && usage.steps > 0 ? (
-        <Box marginTop={1}>
-          <StepProgress
-            current={calculateStepProgress(usage.steps).current}
-            total={calculateStepProgress(usage.steps).total}
-            width={60}
+  const footerRight = [
+    usage ? `${usage.tokens.toLocaleString()} tok` : '',
+    usage?.steps ? `${calculateStepProgress(usage.steps).current}/${calculateStepProgress(usage.steps).total} steps` : '',
+    model,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  if (paletteOpen) {
+    return (
+      <Box width={width} height={height} flexDirection="column">
+        <MainHeader
+          title={session.title}
+          mode={mode}
+          model={model}
+          status={status}
+          spinner={spinner}
+          busy={busy || Boolean(approval)}
+          scrolled={false}
+          width={width}
+          showBrand
+        />
+        <Divider width={width} />
+        <Box width={width} flexGrow={1} paddingX={2}>
+          <CommandPalette
+            query={paletteQuery}
+            commands={filteredCommands}
+            index={paletteIndex}
+            width={Math.max(24, width - 4)}
+            height={height - 3}
           />
         </Box>
+        <Footer left="↑↓ navigate · enter select · esc close" right={footerRight} width={width} />
+      </Box>
+    );
+  }
+
+  const suggestions =
+    !busy && !approval && input.startsWith('/') && !input.includes(' ')
+      ? COMMANDS.filter((command) => command.name.startsWith(input.toLowerCase())).slice(0, 4)
+      : [];
+
+  const approvalDock = approval ? Math.min(15, Math.max(5, height - 8)) : 0;
+  const maxDock = Math.max(4, height - 6);
+  let promptRows = Math.min(
+    PROMPT_MAX_ROWS,
+    Math.max(1, layoutInput(input, cursor, Math.max(8, innerWidth - 6)).rows.length),
+  );
+  let suggestionRows = suggestions.length;
+  const attachmentRows = attachments.length > 0 ? 1 : 0;
+  const reasoningVisible = Boolean(busy && liveReasoning && engine.config.ui.showReasoning && !approval);
+  const reasoningRows = reasoningVisible ? 1 : 0;
+  const gap = 1;
+  let dockHeight;
+
+  if (approval) {
+    dockHeight = approvalDock;
+  } else {
+    dockHeight = gap + promptRows + 2 + attachmentRows + suggestionRows + reasoningRows;
+    while (
+      dockHeight > maxDock &&
+      (suggestionRows > 0 || promptRows > 1)
+    ) {
+      if (suggestionRows > 0) suggestionRows -= 1;
+      else promptRows -= 1;
+      dockHeight = gap + promptRows + 2 + attachmentRows + suggestionRows + reasoningRows;
+    }
+    dockHeight = Math.min(dockHeight, maxDock);
+  }
+  const chatHeight = Math.max(3, height - 3 - dockHeight);
+
+  const liveItem: StaticItem | null = liveText
+    ? { id: 'live-response', type: 'assistant', text: liveText, streaming: true }
+    : null;
+  const allItems = liveItem ? [...items, liveItem] : items;
+  const totalHeight = allItems.reduce(
+    (sum, item) => sum + estimateItemHeight(item, innerWidth),
+    0,
+  );
+  const maxScroll = Math.max(0, totalHeight - chatHeight);
+  maxScrollRef.current = maxScroll;
+  const effectiveScroll = Math.min(scrollLines, maxScroll);
+  const visibleItems = transcriptWindow(allItems, innerWidth, chatHeight, effectiveScroll);
+  const empty = allItems.length === 0;
+  const promptStatus = activeTool
+    ? `${spinner} running ${activeTool.name}${activeTool.args ? ` ${activeTool.args}` : ''}`
+    : `${spinner} thinking`;
+
+  const footerLeft = exitArmed
+    ? 'press ctrl+c again to exit · esc cancels'
+    : approval
+      ? 'y allow once · s session · a always · n deny'
+      : sidebarFocused
+        ? '↑↓ select · enter open · esc close'
+        : busy
+          ? 'esc cancel · ctrl+c exit'
+          : effectiveScroll > 0
+            ? 'pageup/pagedown history · esc latest'
+            : 'enter send · ctrl+k commands · ctrl+b sessions';
+
+  return (
+    <Box width={width} height={height} flexDirection="row">
+      {sidebarInline ? (
+        <Sidebar
+          width={sidebarWidth}
+          height={height}
+          workspace={session.workspace}
+          mode={mode}
+          model={model}
+          sessions={sessions}
+          currentSessionId={session.id}
+          selectedIndex={sidebarIndex}
+          focused={sidebarFocused}
+          busy={busy || Boolean(approval)}
+          tokens={usage?.tokens}
+        />
       ) : null}
 
-      <HintBar mode={mode} tokens={usage?.tokens} exitArmed={exitArmed} />
+      <Box width={mainWidth} height={height} flexDirection="column" flexShrink={0}>
+        <MainHeader
+          title={session.title}
+          mode={mode}
+          model={model}
+          status={status}
+          spinner={spinner}
+          busy={busy || Boolean(approval)}
+          scrolled={effectiveScroll > 0}
+          width={mainWidth}
+          showBrand={!sidebarInline}
+        />
+        <Divider width={mainWidth} />
+
+        <Box
+          width={mainWidth}
+          height={chatHeight}
+          flexShrink={0}
+          flexDirection="column"
+          justifyContent={empty ? 'flex-start' : 'flex-end'}
+          overflow="hidden"
+          paddingX={2}
+        >
+          <Box width={innerWidth} flexDirection="column" flexShrink={0}>
+            {empty ? (
+              <Welcome workspace={session.workspace} width={innerWidth} />
+            ) : (
+              visibleItems.map((entry) => (
+                <StaticItemView
+                  key={entry.item.id}
+                  item={entry.item}
+                  width={innerWidth}
+                  trimBottom={entry.trimBottom}
+                />
+              ))
+            )}
+            {activeTool && !approval ? (
+              <Box marginTop={1}>
+                <Text wrap="truncate">
+                  <Text color={palette.accent}>{spinner} </Text>
+                  <Text bold>{activeTool.name}</Text>
+                  {activeTool.args ? <Text dimColor> {activeTool.args}</Text> : null}
+                  <Text dimColor>  running…</Text>
+                </Text>
+              </Box>
+            ) : null}
+          </Box>
+        </Box>
+
+        <Box height={dockHeight} flexShrink={0} width={mainWidth} flexDirection="column" overflow="hidden">
+          {approval ? (
+            <Box width={mainWidth} height={dockHeight} paddingX={2} paddingTop={1}>
+              <ApprovalPanel
+                action={approval.action}
+                summary={approval.summary}
+                detail={approval.detail}
+                diff={approval.diff}
+                risk={approval.risk}
+                canRemember={Boolean(approval.key)}
+                width={innerWidth}
+                height={Math.max(4, dockHeight - 1)}
+                maxDiffLines={Math.max(0, dockHeight - 9)}
+              />
+            </Box>
+          ) : (
+            <>
+              {reasoningVisible ? (
+                <Box height={1} flexShrink={0} paddingX={2}>
+                  <Text color={palette.accentSoft} wrap="truncate">
+                    ✳{' '}
+                  </Text>
+                  <Text dimColor italic wrap="truncate">
+                    {fit(
+                      tailLines(liveReasoning, 1).replace(/\s+/g, ' ').trim() || 'thinking…',
+                      Math.max(10, innerWidth - 4),
+                    )}
+                  </Text>
+                </Box>
+              ) : null}
+
+              {suggestionRows > 0 ? (
+                <Box flexDirection="column" flexShrink={0} paddingX={2} height={suggestionRows}>
+                  {suggestions.slice(0, suggestionRows).map((command) => (
+                    <Text key={command.name} wrap="truncate">
+                      <Text color={palette.cyan}>{command.name.padEnd(12)}</Text>
+                      <Text dimColor> {command.description}</Text>
+                    </Text>
+                  ))}
+                </Box>
+              ) : null}
+
+              {attachmentRows > 0 ? (
+                <Box height={1} flexShrink={0} paddingX={2}>
+                  <Text color={palette.accent} wrap="truncate">
+                    📎{' '}
+                    <Text dimColor>
+                      {fit(
+                        attachments.map((attachment) => attachment.name ?? attachment.path).join(' · '),
+                        Math.max(10, innerWidth - 3),
+                      )}
+                    </Text>
+                  </Text>
+                </Box>
+              ) : null}
+
+              <Box width={mainWidth} paddingX={2} paddingTop={1} flexShrink={0}>
+                <PromptInput
+                  value={input}
+                  cursor={cursor}
+                  disabled={busy}
+                  width={innerWidth}
+                  status={promptStatus}
+                  maxRows={promptRows}
+                />
+              </Box>
+            </>
+          )}
+        </Box>
+
+        <Footer left={footerLeft} right={footerRight} width={mainWidth} />
+      </Box>
     </Box>
   );
 }
