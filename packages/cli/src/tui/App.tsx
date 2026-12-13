@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Text, useApp, useInput, useWindowSize } from 'ink';
+import { Box, Text, useApp, useBoxMetrics, useInput, useStdin, useStdout, useWindowSize, type DOMElement } from 'ink';
 import {
   type AgentEvent,
   type ApprovalDecision,
@@ -41,6 +41,41 @@ interface TuiProps {
 }
 
 const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+
+function Scrollbar({
+  height,
+  contentHeight,
+  offset,
+}: {
+  height: number;
+  contentHeight: number;
+  offset: number;
+}): React.ReactElement {
+  const safeHeight = Math.max(1, height);
+  const thumbSize = Math.max(
+    1,
+    Math.min(safeHeight, Math.round((safeHeight * safeHeight) / Math.max(safeHeight, contentHeight))),
+  );
+  const maxOffset = Math.max(1, contentHeight - safeHeight);
+  const thumbTop = Math.min(
+    safeHeight - thumbSize,
+    Math.max(0, Math.round(((safeHeight - thumbSize) * offset) / maxOffset)),
+  );
+  return (
+    <Box height={safeHeight} width={1} flexShrink={0} flexDirection="column">
+      {Array.from({ length: safeHeight }, (_, index) => {
+        const active = index >= thumbTop && index < thumbTop + thumbSize;
+        return (
+          <Box key={`bar-${index}`} height={1} flexShrink={0}>
+            <Text color={active ? palette.accentSoft : palette.border}>
+              {active ? '▐' : '│'}
+            </Text>
+          </Box>
+        );
+      })}
+    </Box>
+  );
+}
 
 const COMMANDS: Array<{ name: string; description: string }> = [
   { name: '/help', description: 'show commands and keybindings' },
@@ -121,68 +156,6 @@ function safeJson(raw: string): unknown {
   }
 }
 
-function wrappedLines(text: string, width: number): number {
-  const safe = Math.max(1, width);
-  let total = 0;
-  for (const line of text.split('\n')) {
-    total += Math.max(1, Math.ceil(line.length / safe));
-  }
-  return total;
-}
-
-function estimateItemHeight(item: StaticItem, width: number): number {
-  switch (item.type) {
-    case 'user':
-      return 1 + wrappedLines(item.text, width);
-    case 'assistant':
-      return 2 + wrappedLines(item.text, width);
-    case 'notice':
-      return wrappedLines(item.text, width);
-    case 'error':
-      return 1 + wrappedLines(item.text, width);
-    case 'tool': {
-      const lines = item.output ? item.output.replace(/\r/g, '').split('\n') : [];
-      const shown = Math.min(6, lines.length);
-      return 2 + shown + (lines.length > 6 ? 1 : 0);
-    }
-    case 'plan': {
-      const steps = item.steps.reduce(
-        (sum, step) => sum + wrappedLines(step, Math.max(10, width - 4)),
-        0,
-      );
-      return 3 + steps;
-    }
-  }
-}
-
-function transcriptWindow(
-  items: StaticItem[],
-  width: number,
-  height: number,
-  scrollLines: number,
-): Array<{ item: StaticItem; trimBottom: number }> {
-  const entries: Array<{ item: StaticItem; trimBottom: number }> = [];
-  let skip = Math.max(0, scrollLines);
-  let used = 0;
-
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index];
-    if (!item) continue;
-    const itemHeight = estimateItemHeight(item, width);
-    if (skip >= itemHeight) {
-      skip -= itemHeight;
-      continue;
-    }
-    const trimBottom = skip;
-    skip = 0;
-    entries.push({ item, trimBottom });
-    used += Math.max(1, itemHeight - trimBottom);
-    if (used >= height) break;
-  }
-
-  return entries.reverse();
-}
-
 export function Tui({ engine, initialSessionId, initialMode, initialModel }: TuiProps): React.ReactElement {
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
@@ -233,7 +206,8 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const [usage, setUsage] = useState<{ tokens: number; steps: number } | null>(null);
   const [exitArmed, setExitArmed] = useState(false);
   const [spinnerFrame, setSpinnerFrame] = useState(0);
-  const [scrollLines, setScrollLines] = useState(0);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [following, setFollowing] = useState(true);
   const [sessions, setSessions] = useState<Session[]>(() => {
     try {
       return engine.listSessions({ limit: 40 });
@@ -264,6 +238,14 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     boot.current.createdSession ? new Set([boot.current.session.id]) : new Set(),
   );
   const maxScrollRef = useRef(0);
+  const scrollTopRef = useRef(0);
+  const followingRef = useRef(true);
+  const pageStepRef = useRef(6);
+  const mouseHandlerRef = useRef<(lines: number) => void>(() => {});
+  const contentRef = useRef<DOMElement | null>(null);
+  const contentMetrics = useBoxMetrics(contentRef);
+  const { stdin } = useStdin();
+  const { stdout } = useStdout();
 
   useEffect(() => {
     sessionRef.current = session;
@@ -318,6 +300,40 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     };
   }, [engine, exit]);
 
+  useEffect(() => {
+    mouseHandlerRef.current = (lines) => {
+      if (paletteOpen || approval) return;
+      if (sidebarVisible && sidebarFocused) {
+        setSidebarIndex((previous) =>
+          Math.max(
+            0,
+            Math.min(Math.max(0, sessions.length - 1), previous + (lines > 0 ? -1 : 1)),
+          ),
+        );
+        return;
+      }
+      scrollBy(lines);
+    };
+  });
+
+  useEffect(() => {
+    stdout.write('\x1b[?1000h\x1b[?1006h');
+    const onData = (chunk: Buffer | string): void => {
+      const text = chunk.toString();
+      for (const match of text.matchAll(/\x1b\[<(\d+);\d+;\d+[Mm]/g)) {
+        const button = Number(match[1]);
+        if ((button & 64) === 0) continue;
+        const up = (button & 1) === 0;
+        mouseHandlerRef.current(up ? 3 : -3);
+      }
+    };
+    stdin.on('data', onData);
+    return () => {
+      stdin.off('data', onData);
+      stdout.write('\x1b[?1000l\x1b[?1006l');
+    };
+  }, [stdin, stdout]);
+
   function setBusy(value: boolean): void {
     busyRef.current = value;
     setBusyState(value);
@@ -366,7 +382,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       approvalResolveRef.current = resolve;
       setPaletteOpen(false);
       setSidebarFocused(false);
-      setScrollLines(0);
+      scrollToBottom();
       setApproval(request);
     });
   }
@@ -433,7 +449,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     setLive('', '');
     setActiveTool(null);
     activeToolRef.current = null;
-    setScrollLines(0);
+    scrollToBottom();
     setSidebarFocused(false);
     if (width < 96) setSidebarVisible(false);
     const index = sessions.findIndex((entry) => entry.id === target.id);
@@ -485,10 +501,23 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     loadSession(target);
   }
 
+  function scrollToBottom(): void {
+    followingRef.current = true;
+    scrollTopRef.current = 0;
+    setFollowing(true);
+    setScrollTop(0);
+  }
+
   function scrollBy(lines: number): void {
-    setScrollLines((previous) =>
-      Math.max(0, Math.min(maxScrollRef.current, previous + lines)),
-    );
+    const max = maxScrollRef.current;
+    if (max <= 0 || lines === 0) return;
+    const base = followingRef.current ? max : scrollTopRef.current;
+    const next = Math.max(0, Math.min(max, base - lines));
+    const atBottom = next >= max;
+    scrollTopRef.current = next;
+    followingRef.current = atBottom;
+    setScrollTop(next);
+    setFollowing(atBottom);
   }
 
   function openPalette(): void {
@@ -503,7 +532,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     const command = filteredCommands[Math.max(0, Math.min(paletteIndex, filteredCommands.length - 1))];
     if (!command) return;
     setPaletteOpen(false);
-    setScrollLines(0);
+    scrollToBottom();
     if (PALETTE_EXECUTES.has(command.name)) {
       void handleSlash(command.name);
       return;
@@ -528,7 +557,8 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             ...COMMANDS.map((entry) => `  ${entry.name.padEnd(12)} ${entry.description}`),
             '',
             'Keys: enter send · shift+enter newline · ctrl+k command palette · ctrl+b sessions',
-            'ctrl+t or shift+tab toggles plan/build · pageup/pagedown scrolls history · esc cancels · ctrl+c exits',
+            'mouse wheel or pageup/pagedown scrolls the transcript',
+            'ctrl+t or shift+tab toggles plan/build · esc cancels · ctrl+c exits',
             'Attach files with /attach <path> (repeatable); /detach clears the staged list.',
             'Plan mode requires approval for every write or shell command. Build mode has full autonomy.',
           ].join('\n'),
@@ -616,7 +646,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
         setCursor(0);
         setInput('');
         setAttachments([]);
-        setScrollLines(0);
+        scrollToBottom();
         refreshSessions();
         return;
       }
@@ -1075,7 +1105,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       }
       case '/clear': {
         setItems([]);
-        setScrollLines(0);
+        scrollToBottom();
         return;
       }
       case '/quit':
@@ -1093,7 +1123,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     setActiveTool(null);
     activeToolRef.current = null;
     setLive('', '');
-    setScrollLines(0);
+    scrollToBottom();
     const controller = new AbortController();
     abortRef.current = controller;
     let gotTerminalEvent = false;
@@ -1206,7 +1236,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     if (!value && attachments.length === 0) return;
     setInput('');
     setCursor(0);
-    setScrollLines(0);
+    scrollToBottom();
     if (value) {
       setHistory((previous) => [...previous, value]);
       setHistoryIndex(-1);
@@ -1339,11 +1369,11 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
 
     if (busyRef.current) {
       if (key.pageUp) {
-        scrollBy(pageStep);
+        scrollBy(pageStepRef.current);
         return;
       }
       if (key.pageDown) {
-        scrollBy(-pageStep);
+        scrollBy(-pageStepRef.current);
         return;
       }
       if (key.escape || (key.ctrl && inputValue === 'c')) {
@@ -1373,16 +1403,16 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     }
 
     if (key.pageUp) {
-      scrollBy(pageStep);
+      scrollBy(pageStepRef.current);
       return;
     }
     if (key.pageDown) {
-      scrollBy(-pageStep);
+      scrollBy(-pageStepRef.current);
       return;
     }
 
     if (key.escape) {
-      if (scrollLines > 0) setScrollLines(0);
+      if (!following) scrollToBottom();
       else setExitArmed(false);
       return;
     }
@@ -1588,19 +1618,18 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     dockHeight = Math.min(dockHeight, maxDock);
   }
   const chatHeight = Math.max(3, height - 3 - dockHeight);
+  const chatWidth = Math.max(20, mainWidth - 5);
 
   const liveItem: StaticItem | null = liveText
     ? { id: 'live-response', type: 'assistant', text: liveText, streaming: true }
     : null;
   const allItems = liveItem ? [...items, liveItem] : items;
-  const totalHeight = allItems.reduce(
-    (sum, item) => sum + estimateItemHeight(item, innerWidth),
-    0,
-  );
-  const maxScroll = Math.max(0, totalHeight - chatHeight);
+  const contentHeight = Math.max(0, contentMetrics.height);
+  const maxScroll = Math.max(0, contentHeight - chatHeight);
   maxScrollRef.current = maxScroll;
-  const effectiveScroll = Math.min(scrollLines, maxScroll);
-  const visibleItems = transcriptWindow(allItems, innerWidth, chatHeight, effectiveScroll);
+  pageStepRef.current = Math.max(3, chatHeight - 2);
+  const effectiveTop = following ? maxScroll : Math.min(scrollTop, maxScroll);
+  const scrolled = !following && maxScroll > 0;
   const empty = allItems.length === 0;
   const promptStatus = activeTool
     ? `${spinner} running ${activeTool.name}${activeTool.args ? ` ${activeTool.args}` : ''}`
@@ -1613,10 +1642,14 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       : sidebarFocused
         ? '↑↓ select · enter open · esc close'
         : busy
-          ? 'esc cancel · ctrl+c exit'
-          : effectiveScroll > 0
-            ? 'pageup/pagedown history · esc latest'
-            : 'enter send · ctrl+k commands · ctrl+b sessions';
+          ? scrolled
+            ? 'scroll wheel · pageup/pagedown · esc cancels'
+            : 'esc cancel · ctrl+c exit'
+          : scrolled
+            ? 'scroll wheel · pageup/pagedown · esc latest'
+            : maxScroll > 0
+              ? 'enter send · wheel/pageup history · ctrl+k commands'
+              : 'enter send · ctrl+k commands · ctrl+b sessions';
 
   return (
     <Box width={width} height={height} flexDirection="row">
@@ -1644,45 +1677,52 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
           status={status}
           spinner={spinner}
           busy={busy || Boolean(approval)}
-          scrolled={effectiveScroll > 0}
+          scrolled={scrolled}
           width={mainWidth}
           showBrand={!sidebarInline}
         />
         <Divider width={mainWidth} />
 
-        <Box
-          width={mainWidth}
-          height={chatHeight}
-          flexShrink={0}
-          flexDirection="column"
-          justifyContent={empty ? 'flex-start' : 'flex-end'}
-          overflow="hidden"
-          paddingX={2}
-        >
-          <Box width={innerWidth} flexDirection="column" flexShrink={0}>
-            {empty ? (
-              <Welcome workspace={session.workspace} width={innerWidth} />
-            ) : (
-              visibleItems.map((entry) => (
-                <StaticItemView
-                  key={entry.item.id}
-                  item={entry.item}
-                  width={innerWidth}
-                  trimBottom={entry.trimBottom}
-                />
-              ))
-            )}
-            {activeTool && !approval ? (
-              <Box marginTop={1}>
-                <Text wrap="truncate">
-                  <Text color={palette.accent}>{spinner} </Text>
-                  <Text bold>{activeTool.name}</Text>
-                  {activeTool.args ? <Text dimColor> {activeTool.args}</Text> : null}
-                  <Text dimColor>  running…</Text>
-                </Text>
-              </Box>
-            ) : null}
+        <Box width={mainWidth} height={chatHeight} flexShrink={0} flexDirection="row">
+          <Box width={2} flexShrink={0} />
+          <Box
+            width={chatWidth}
+            height={chatHeight}
+            flexShrink={0}
+            flexDirection="column"
+            justifyContent={contentHeight > chatHeight ? 'flex-start' : 'flex-end'}
+            overflow="hidden"
+            contentOffsetY={effectiveTop}
+          >
+            <Box ref={contentRef} width={chatWidth} flexDirection="column" flexShrink={0}>
+              {empty ? (
+                <Welcome workspace={session.workspace} width={chatWidth} />
+              ) : (
+                allItems.map((item) => (
+                  <Box key={item.id} flexShrink={0} flexDirection="column">
+                    <StaticItemView item={item} width={chatWidth} />
+                  </Box>
+                ))
+              )}
+              {activeTool && !approval ? (
+                <Box marginTop={1} flexShrink={0}>
+                  <Text wrap="truncate">
+                    <Text color={palette.accent}>{spinner} </Text>
+                    <Text bold>{activeTool.name}</Text>
+                    {activeTool.args ? <Text dimColor> {activeTool.args}</Text> : null}
+                    <Text dimColor>  running…</Text>
+                  </Text>
+                </Box>
+              ) : null}
+            </Box>
           </Box>
+          <Box width={1} flexShrink={0} />
+          {maxScroll > 0 ? (
+            <Scrollbar height={chatHeight} contentHeight={contentHeight} offset={effectiveTop} />
+          ) : (
+            <Box width={1} flexShrink={0} />
+          )}
+          <Box width={1} flexShrink={0} />
         </Box>
 
         <Box height={dockHeight} flexShrink={0} width={mainWidth} flexDirection="column" overflow="hidden">

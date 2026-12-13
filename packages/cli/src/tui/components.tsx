@@ -298,22 +298,17 @@ export function Welcome({ workspace, width }: { workspace: string; width: number
 export function UserMessage({
   text,
   streaming,
-  trimBottom = 0,
-  width = 80,
 }: {
   text: string;
   streaming?: boolean;
-  trimBottom?: number;
-  width?: number;
 }): React.ReactElement {
-  const visible = trimTextBottom(text, trimBottom, width);
   return (
-    <Box marginTop={1} flexDirection="column">
+    <Box marginTop={1} flexDirection="column" flexShrink={0}>
       <Text wrap="wrap">
         <Text bold color={palette.accent}>
           ❯{' '}
         </Text>
-        <Text bold>{visible}</Text>
+        <Text bold>{text}</Text>
         <StreamingCursor show={streaming ?? false} />
       </Text>
     </Box>
@@ -324,80 +319,39 @@ export function AssistantMessage({
   text,
   streaming,
   width = 80,
-  trimBottom = 0,
 }: {
   text: string;
   streaming?: boolean;
   width?: number;
-  trimBottom?: number;
 }): React.ReactElement {
   const isStreaming = streaming ?? false;
-  const visible = trimTextBottom(text, trimBottom, width);
   return (
-    <Box marginTop={1} flexDirection="column">
-      <Markdown text={visible} streaming={isStreaming} width={width} />
+    <Box marginTop={1} flexDirection="column" flexShrink={0}>
+      <Markdown text={text} streaming={isStreaming} width={width} />
       <StreamingCursor show={isStreaming} />
     </Box>
   );
 }
 
-export function Notice({
-  text,
-  trimBottom = 0,
-  width = 80,
-}: {
-  text: string;
-  trimBottom?: number;
-  width?: number;
-}): React.ReactElement {
-  const visible = trimTextBottom(text, trimBottom, width);
+export function Notice({ text }: { text: string }): React.ReactElement {
   return (
-    <Box marginTop={0}>
+    <Box marginTop={0} flexShrink={0}>
       <Text wrap="wrap">
         <Text color={palette.faint}>· </Text>
-        <Text dimColor>{visible}</Text>
+        <Text dimColor>{text}</Text>
       </Text>
     </Box>
   );
 }
 
-export function ErrorMessage({
-  text,
-  trimBottom = 0,
-  width = 80,
-}: {
-  text: string;
-  trimBottom?: number;
-  width?: number;
-}): React.ReactElement {
-  const visible = trimTextBottom(text, trimBottom, width);
+export function ErrorMessage({ text }: { text: string }): React.ReactElement {
   return (
-    <Box marginTop={1}>
+    <Box marginTop={1} flexShrink={0}>
       <Text color={palette.red} wrap="wrap">
-        ✖ {visible}
+        ✖ {text}
       </Text>
     </Box>
   );
-}
-
-export function trimTextBottom(text: string, trimLines: number, width: number): string {
-  if (trimLines <= 0) return text;
-  const safeWidth = Math.max(1, width);
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  let remaining = trimLines;
-  while (lines.length > 0 && remaining > 0) {
-    const last = lines[lines.length - 1] ?? '';
-    const height = Math.max(1, Math.ceil(last.length / safeWidth));
-    if (remaining >= height) {
-      lines.pop();
-      remaining -= height;
-      continue;
-    }
-    const keep = Math.max(0, last.length - remaining * safeWidth);
-    lines[lines.length - 1] = last.slice(0, keep);
-    remaining = 0;
-  }
-  return lines.join('\n');
 }
 
 function toolOutputLines(output: string, isError: boolean, maxLines: number): React.ReactElement[] {
@@ -436,19 +390,17 @@ export function ToolCard({
   item,
   width,
   maxLines = 6,
-  trimBottom = 0,
 }: {
   item: ToolItem;
   width?: number;
   maxLines?: number;
-  trimBottom?: number;
 }): React.ReactElement {
-  const outputLimit = Math.max(0, maxLines - trimBottom);
   return (
     <Box
       flexDirection="column"
       marginTop={1}
       width={width}
+      flexShrink={0}
       borderStyle="single"
       borderTop={false}
       borderBottom={false}
@@ -463,9 +415,9 @@ export function ToolCard({
         {item.args ? <Text dimColor> {item.args}</Text> : null}
         {item.durationMs > 0 ? <Text dimColor>{`  ${item.durationMs}ms`}</Text> : null}
       </Text>
-      {item.output && outputLimit > 0 ? (
+      {item.output && maxLines > 0 ? (
         <Box flexDirection="column" paddingLeft={1}>
-          {toolOutputLines(item.output, item.isError, outputLimit)}
+          {toolOutputLines(item.output, item.isError, maxLines)}
         </Box>
       ) : null}
     </Box>
@@ -475,23 +427,16 @@ export function ToolCard({
 export function PlanCard({
   item,
   width,
-  trimBottom = 0,
 }: {
   item: TuiPlanItem;
   width?: number;
-  trimBottom?: number;
 }): React.ReactElement {
-  const steps = [...item.steps];
-  let trimmed = 0;
-  while (steps.length > 0 && trimmed < trimBottom) {
-    trimmed += Math.max(1, Math.ceil((steps[steps.length - 1]?.length ?? 0) / Math.max(10, (width ?? 80) - 4)));
-    steps.pop();
-  }
   return (
     <Box
       flexDirection="column"
       marginTop={1}
       width={width}
+      flexShrink={0}
       borderStyle="round"
       borderColor={palette.accentSoft}
       paddingX={1}
@@ -499,7 +444,7 @@ export function PlanCard({
       <Text bold color={palette.accent}>
         PLAN {item.mode.toUpperCase()}
       </Text>
-      {steps.map((step, index) => (
+      {item.steps.map((step, index) => (
         <Text key={`step-${index}`} wrap="wrap">
           <Text color={palette.accent}>{`${index + 1}. `}</Text>
           {step}
@@ -512,34 +457,24 @@ export function PlanCard({
 export function StaticItemView({
   item,
   width = 80,
-  trimBottom = 0,
 }: {
   item: StaticItem;
   width?: number;
-  trimBottom?: number;
 }): React.ReactElement | null {
   if (item.type === 'user')
-    return (
-      <UserMessage
-        text={item.text}
-        streaming={'streaming' in item ? item.streaming : false}
-        width={width}
-        trimBottom={trimBottom}
-      />
-    );
+    return <UserMessage text={item.text} streaming={'streaming' in item ? item.streaming : false} />;
   if (item.type === 'assistant')
     return (
       <AssistantMessage
         text={item.text}
         streaming={'streaming' in item ? item.streaming : false}
         width={width}
-        trimBottom={trimBottom}
       />
     );
-  if (item.type === 'notice') return <Notice text={item.text} width={width} trimBottom={trimBottom} />;
-  if (item.type === 'error') return <ErrorMessage text={item.text} width={width} trimBottom={trimBottom} />;
-  if (item.type === 'tool') return <ToolCard item={item} width={width} trimBottom={trimBottom} />;
-  if (item.type === 'plan') return <PlanCard item={item} width={width} trimBottom={trimBottom} />;
+  if (item.type === 'notice') return <Notice text={item.text} />;
+  if (item.type === 'error') return <ErrorMessage text={item.text} />;
+  if (item.type === 'tool') return <ToolCard item={item} width={width} />;
+  if (item.type === 'plan') return <PlanCard item={item} width={width} />;
   return null;
 }
 
