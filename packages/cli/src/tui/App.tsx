@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Text, useApp, useBoxMetrics, useInput, useStdin, useStdout, useWindowSize, type DOMElement } from 'ink';
+import { Box, Text, useApp, useInput, useStdin, useStdout, useWindowSize } from 'ink';
 import {
   type AgentEvent,
   type ApprovalDecision,
@@ -44,6 +44,15 @@ interface TuiProps {
 
 const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
+function AnimatedSpinner({ color }: { color: string }): React.ReactElement {
+  const [frame, setFrame] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setFrame((value) => (value + 1) % SPINNER.length), 90);
+    return () => clearInterval(timer);
+  }, []);
+  return <Text color={color}>{SPINNER[frame] ?? '⠋'} </Text>;
+}
+
 function Scrollbar({
   height,
   contentHeight,
@@ -78,6 +87,98 @@ function Scrollbar({
     </Box>
   );
 }
+
+const TranscriptItem = React.memo(function TranscriptItem({
+  item,
+  width,
+}: {
+  item: StaticItem;
+  width: number;
+}): React.ReactElement {
+  return (
+    <Box flexShrink={0} flexDirection="column">
+      <StaticItemView item={item} width={width} />
+    </Box>
+  );
+});
+
+interface TranscriptViewProps {
+  items: StaticItem[];
+  liveItem: StaticItem | null;
+  activeTool: { name: string; args: string } | null;
+  approval: boolean;
+  chatWidth: number;
+  chatHeight: number;
+  following: boolean;
+  scrollTop: number;
+  maxScroll: number;
+  contentHeight: number;
+  workspace: string;
+  palette: typeof import('./Markdown.js').palette;
+}
+
+const TranscriptView = React.memo(function TranscriptView({
+  items,
+  liveItem,
+  activeTool,
+  approval,
+  chatWidth,
+  chatHeight,
+  following,
+  scrollTop,
+  maxScroll,
+  contentHeight,
+  workspace,
+  palette: p,
+}: TranscriptViewProps): React.ReactElement {
+  const allItems = liveItem ? [...items, liveItem] : items;
+  const effectiveTop = following ? maxScroll : Math.min(scrollTop, maxScroll);
+  const contentFits = contentHeight <= chatHeight;
+  const renderedItems = following ? tailWindow(allItems, chatWidth, chatHeight) : allItems;
+  const empty = allItems.length === 0;
+
+  return (
+    <Box width={chatWidth + 5} height={chatHeight} flexShrink={0} flexDirection="row">
+      <Box width={2} flexShrink={0} />
+      <Box
+        width={chatWidth}
+        height={chatHeight}
+        flexShrink={0}
+        flexDirection="column"
+        justifyContent={following || contentFits ? 'flex-end' : 'flex-start'}
+        overflow="hidden"
+        contentOffsetY={following || contentFits ? 0 : effectiveTop}
+      >
+        <Box width={chatWidth} flexDirection="column" flexShrink={0}>
+          {empty ? (
+            <Welcome workspace={workspace} width={chatWidth} />
+          ) : (
+            renderedItems.map((item) => (
+              <TranscriptItem key={item.id} item={item} width={chatWidth} />
+            ))
+          )}
+          {activeTool && !approval ? (
+            <Box marginTop={1} flexShrink={0}>
+              <Text wrap="truncate">
+                <AnimatedSpinner color={p.accent} />
+                <Text bold>{activeTool.name}</Text>
+                {activeTool.args ? <Text dimColor> {activeTool.args}</Text> : null}
+                <Text dimColor>  running…</Text>
+              </Text>
+            </Box>
+          ) : null}
+        </Box>
+      </Box>
+      <Box width={1} flexShrink={0} />
+      {maxScroll > 0 ? (
+        <Scrollbar height={chatHeight} contentHeight={contentHeight} offset={effectiveTop} />
+      ) : (
+        <Box width={1} flexShrink={0} />
+      )}
+      <Box width={1} flexShrink={0} />
+    </Box>
+  );
+});
 
 const COMMANDS: Array<{ name: string; description: string }> = [
   { name: '/help', description: 'show commands and keybindings' },
@@ -158,6 +259,56 @@ function safeJson(raw: string): unknown {
   }
 }
 
+function wrappedLines(text: string, width: number): number {
+  const safe = Math.max(1, width);
+  let total = 0;
+  for (const line of text.split('\n')) {
+    total += Math.max(1, Math.ceil(line.length / safe));
+  }
+  return total;
+}
+
+function estimateItemHeight(item: StaticItem, width: number): number {
+  switch (item.type) {
+    case 'user':
+      return 1 + wrappedLines(item.text, width);
+    case 'assistant':
+      return 2 + wrappedLines(item.text, width);
+    case 'notice':
+      return wrappedLines(item.text, width);
+    case 'error':
+      return 1 + wrappedLines(item.text, width);
+    case 'tool': {
+      const lines = item.output ? item.output.replace(/\r/g, '').split('\n') : [];
+      const shown = Math.min(6, lines.length);
+      return 2 + shown + (lines.length > 6 ? 1 : 0);
+    }
+    case 'plan': {
+      const steps = item.steps.reduce(
+        (sum, step) => sum + wrappedLines(step, Math.max(10, width - 4)),
+        0,
+      );
+      return 3 + steps;
+    }
+  }
+}
+
+/**
+ * Only the newest messages need to be in the live tree while the view follows
+ * the bottom. Keeping the window just tall enough to fill the viewport removes
+ * almost all transcript layout work from every keystroke.
+ */
+function tailWindow(items: StaticItem[], width: number, minimumHeight: number): StaticItem[] {
+  let start = items.length;
+  let used = 0;
+  while (start > 0 && (items.length - start < 3 || used < minimumHeight)) {
+    start -= 1;
+    const item = items[start];
+    if (item) used += estimateItemHeight(item, width);
+  }
+  return items.slice(start);
+}
+
 export function Tui({ engine, initialSessionId, initialMode, initialModel }: TuiProps): React.ReactElement {
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
@@ -230,6 +381,8 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const busyRef = useRef(false);
   const liveTextRef = useRef('');
   const liveReasoningRef = useRef('');
+  const liveFlushTimer = useRef<NodeJS.Timeout | null>(null);
+  const reasoningFlushTimer = useRef<NodeJS.Timeout | null>(null);
   const activeToolRef = useRef<{ name: string; args: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const approvalResolveRef = useRef<((decision: boolean | ApprovalDecision) => void) | null>(null);
@@ -245,8 +398,6 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const pageStepRef = useRef(6);
   const mouseHandlerRef = useRef<(lines: number) => void>(() => {});
   const clickHandlerRef = useRef<(x: number, y: number) => void>(() => {});
-  const contentRef = useRef<DOMElement | null>(null);
-  const contentMetrics = useBoxMetrics(contentRef);
   const { stdin } = useStdin();
   const { stdout } = useStdout();
 
@@ -267,6 +418,8 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       abortRef.current?.abort();
       approvalResolveRef.current?.(false);
       if (exitTimer.current) clearTimeout(exitTimer.current);
+      if (liveFlushTimer.current) clearTimeout(liveFlushTimer.current);
+      if (reasoningFlushTimer.current) clearTimeout(reasoningFlushTimer.current);
     };
   }, []);
 
@@ -380,23 +533,51 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   function setLive(text: string, reasoning: string): void {
     liveTextRef.current = text;
     liveReasoningRef.current = reasoning;
+    if (liveFlushTimer.current) {
+      clearTimeout(liveFlushTimer.current);
+      liveFlushTimer.current = null;
+    }
+    if (reasoningFlushTimer.current) {
+      clearTimeout(reasoningFlushTimer.current);
+      reasoningFlushTimer.current = null;
+    }
     setLiveText(text);
     setLiveReasoning(reasoning);
   }
 
+  // Streaming models emit many small deltas. Updating React state on every
+  // delta makes the whole tree re-render dozens of times per second, which is
+  // what made typing feel sluggish during long responses. Coalesce deltas to
+  // roughly 20fps; the refs keep the full text for commit.
   function appendLive(textDelta: string, reasoning = false): void {
     if (reasoning) {
-      const next = liveReasoningRef.current + textDelta;
-      liveReasoningRef.current = next;
-      setLiveReasoning(next);
+      liveReasoningRef.current += textDelta;
+      if (!reasoningFlushTimer.current) {
+        reasoningFlushTimer.current = setTimeout(() => {
+          reasoningFlushTimer.current = null;
+          setLiveReasoning(liveReasoningRef.current);
+        }, 50);
+      }
       return;
     }
-    const next = liveTextRef.current + textDelta;
-    liveTextRef.current = next;
-    setLiveText(next);
+    liveTextRef.current += textDelta;
+    if (!liveFlushTimer.current) {
+      liveFlushTimer.current = setTimeout(() => {
+        liveFlushTimer.current = null;
+        setLiveText(liveTextRef.current);
+      }, 50);
+    }
   }
 
   function commitLive(): void {
+    if (liveFlushTimer.current) {
+      clearTimeout(liveFlushTimer.current);
+      liveFlushTimer.current = null;
+    }
+    if (reasoningFlushTimer.current) {
+      clearTimeout(reasoningFlushTimer.current);
+      reasoningFlushTimer.current = null;
+    }
     const text = liveTextRef.current.trim();
     if (text) addItem({ type: 'assistant', text });
     liveTextRef.current = '';
@@ -539,8 +720,9 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   function scrollBy(lines: number): void {
     const max = maxScrollRef.current;
     if (max <= 0 || lines === 0) return;
-    const base = followingRef.current ? max : scrollTopRef.current;
-    const next = Math.max(0, Math.min(max, base - lines));
+    const wasFollowing = followingRef.current;
+    const current = wasFollowing ? max : scrollTopRef.current;
+    const next = Math.max(0, Math.min(max, current - lines));
     const atBottom = next >= max;
     scrollTopRef.current = next;
     followingRef.current = atBottom;
@@ -1457,6 +1639,10 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       return;
     }
 
+    if (!following && (Boolean(inputValue) || key.backspace || key.delete)) {
+      scrollToBottom();
+    }
+
     if (key.return) {
       if (key.shift) {
         const next = `${input.slice(0, cursor)}\n${input.slice(cursor)}`;
@@ -1651,12 +1837,22 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const liveItem: StaticItem | null = liveText
     ? { id: 'live-response', type: 'assistant', text: liveText, streaming: true }
     : null;
-  const allItems = liveItem ? [...items, liveItem] : items;
-  const contentHeight = Math.max(0, contentMetrics.height);
+
+  const allItems = useMemo(
+    () => (liveItem ? [...items, liveItem] : items),
+    [items, liveItem],
+  );
+
+  const contentHeight = useMemo(
+    () =>
+      allItems.reduce((sum, item) => sum + estimateItemHeight(item, chatWidth), 0) +
+      (activeTool && !approval ? 2 : 0),
+    [allItems, activeTool, approval, chatWidth],
+  );
+
   const maxScroll = Math.max(0, contentHeight - chatHeight);
   maxScrollRef.current = maxScroll;
   pageStepRef.current = Math.max(3, chatHeight - 2);
-  const effectiveTop = following ? maxScroll : Math.min(scrollTop, maxScroll);
   const scrolled = !following && maxScroll > 0;
   const empty = allItems.length === 0;
   const promptStatus = activeTool
@@ -1711,47 +1907,20 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
         />
         <Divider width={mainWidth} />
 
-        <Box width={mainWidth} height={chatHeight} flexShrink={0} flexDirection="row">
-          <Box width={2} flexShrink={0} />
-          <Box
-            width={chatWidth}
-            height={chatHeight}
-            flexShrink={0}
-            flexDirection="column"
-            justifyContent={contentHeight > chatHeight ? 'flex-start' : 'flex-end'}
-            overflow="hidden"
-            contentOffsetY={effectiveTop}
-          >
-            <Box ref={contentRef} width={chatWidth} flexDirection="column" flexShrink={0}>
-              {empty ? (
-                <Welcome workspace={session.workspace} width={chatWidth} />
-              ) : (
-                allItems.map((item) => (
-                  <Box key={item.id} flexShrink={0} flexDirection="column">
-                    <StaticItemView item={item} width={chatWidth} />
-                  </Box>
-                ))
-              )}
-              {activeTool && !approval ? (
-                <Box marginTop={1} flexShrink={0}>
-                  <Text wrap="truncate">
-                    <Text color={palette.accent}>{spinner} </Text>
-                    <Text bold>{activeTool.name}</Text>
-                    {activeTool.args ? <Text dimColor> {activeTool.args}</Text> : null}
-                    <Text dimColor>  running…</Text>
-                  </Text>
-                </Box>
-              ) : null}
-            </Box>
-          </Box>
-          <Box width={1} flexShrink={0} />
-          {maxScroll > 0 ? (
-            <Scrollbar height={chatHeight} contentHeight={contentHeight} offset={effectiveTop} />
-          ) : (
-            <Box width={1} flexShrink={0} />
-          )}
-          <Box width={1} flexShrink={0} />
-        </Box>
+        <TranscriptView
+          items={items}
+          liveItem={liveItem}
+          activeTool={activeTool}
+          approval={Boolean(approval)}
+          chatWidth={chatWidth}
+          chatHeight={chatHeight}
+          following={following}
+          scrollTop={scrollTop}
+          maxScroll={maxScroll}
+          contentHeight={contentHeight}
+          workspace={session.workspace}
+          palette={palette}
+        />
 
         <Box height={dockHeight} flexShrink={0} width={mainWidth} flexDirection="column" overflow="hidden">
           {approval ? (
