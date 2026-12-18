@@ -248,20 +248,22 @@ export function Footer({
   left,
   right,
   width,
+  leftColor,
 }: {
   left: string;
   right?: string;
   width: number;
+  leftColor?: string;
 }): React.ReactElement {
   const rightText = right ?? '';
   const leftWidth = Math.max(8, width - (rightText ? rightText.length + 6 : 4));
   return (
     <Box height={1} flexShrink={0} justifyContent="space-between" paddingX={2}>
-      <Text dimColor wrap="truncate">
+      <Text color={leftColor ?? palette.muted} wrap="truncate">
         {fit(left, leftWidth)}
       </Text>
       {rightText ? (
-        <Text dimColor wrap="truncate">
+        <Text color={palette.faint} wrap="truncate">
           {fit(rightText, Math.max(10, Math.floor(width * 0.5)))}
         </Text>
       ) : null}

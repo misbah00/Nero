@@ -95,6 +95,7 @@ Inside the TUI:
 | `/mode build\|plan`, `/build`, `/plan` | Switch modes instantly |
 | `/model provider/model` | Switch model for the session and persist it as default |
 | `/new`, `/sessions`, `/resume [id]` | Manage conversations |
+| `/copy [n]` | Copy the latest (or nth-latest) response to the clipboard |
 | `/search <text>` | Search session titles and message contents |
 | `/undo` | Restore files changed by the latest run |
 | `/attach <path>`, `/detach` | Stage files for the next message or clear the list |
@@ -109,7 +110,7 @@ Inside the TUI:
 | `/init` | Create a `NERO.md` project template |
 | `/clear`, `/quit` | Clear the transcript, exit |
 
-`Ctrl+K` opens the command palette, `Ctrl+B` opens the session sidebar (or click a session directly when the sidebar is visible), the mouse wheel or `PageUp`/`PageDown` scrolls the transcript, and `Shift+Enter` inserts a newline. `Shift+Tab` (or `Ctrl+T`) toggles Build/Plan. `Esc` cancels the current run (or jumps back to the latest message when scrolled up). `Ctrl+C` exits.
+`Ctrl+K` opens the command palette, `Ctrl+B` opens the session sidebar (or click a session directly when the sidebar is visible), the mouse wheel or `PageUp`/`PageDown` scrolls the transcript, `Ctrl+Y` copies the latest response, and `Shift+Enter` inserts a newline. `Shift+Tab` (or `Ctrl+T`) toggles Build/Plan. `Esc` cancels the current run (or jumps back to the latest message when scrolled up). `Ctrl+C` exits.
 
 Headless usage:
 

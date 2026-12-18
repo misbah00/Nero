@@ -33,6 +33,7 @@ import {
 } from './components.js';
 import { summarizeToolArgs } from '../format.js';
 import { initializeNero } from '../init.js';
+import { copyToClipboard } from './clipboard.js';
 import { calculateStepProgress } from '../util/progress.js';
 
 interface TuiProps {
@@ -212,6 +213,7 @@ const COMMANDS: Array<{ name: string; description: string }> = [
 const PALETTE_EXECUTES = new Set([
   '/help',
   '/sessions',
+  '/copy',
   '/memory',
   '/skills',
   '/schedules',
@@ -361,6 +363,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const [approval, setApproval] = useState<ApprovalRequest | null>(null);
   const [usage, setUsage] = useState<{ tokens: number; steps: number } | null>(null);
   const [exitArmed, setExitArmed] = useState(false);
+  const [copyNotice, setCopyNotice] = useState('');
   const [spinnerFrame, setSpinnerFrame] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [following, setFollowing] = useState(true);
@@ -391,6 +394,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const approvalResolveRef = useRef<((decision: boolean | ApprovalDecision) => void) | null>(null);
   const itemCounter = useRef(0);
   const exitTimer = useRef<NodeJS.Timeout | null>(null);
+  const copyNoticeTimer = useRef<NodeJS.Timeout | null>(null);
   const mountedRef = useRef(true);
   const createdSessionIdsRef = useRef<Set<string>>(
     boot.current.createdSession ? new Set([boot.current.session.id]) : new Set(),
@@ -423,6 +427,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       if (exitTimer.current) clearTimeout(exitTimer.current);
       if (liveFlushTimer.current) clearTimeout(liveFlushTimer.current);
       if (reasoningFlushTimer.current) clearTimeout(reasoningFlushTimer.current);
+      if (copyNoticeTimer.current) clearTimeout(copyNoticeTimer.current);
     };
   }, []);
 
@@ -531,6 +536,45 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   function addItem(item: DistributiveOmit<StaticItem, 'id'>): void {
     if (!mountedRef.current) return;
     setItems((previous) => [...previous, { ...item, id: nextUiId() } as StaticItem]);
+  }
+
+  function showCopyNotice(message: string): void {
+    if (!mountedRef.current) return;
+    setCopyNotice(message);
+    if (copyNoticeTimer.current) clearTimeout(copyNoticeTimer.current);
+    copyNoticeTimer.current = setTimeout(() => {
+      copyNoticeTimer.current = null;
+      if (mountedRef.current) setCopyNotice('');
+    }, 2_000);
+  }
+
+  function assistantBlocks(): Array<{ id: string; text: string }> {
+    return items.flatMap((item) =>
+      item.type === 'assistant' && item.text.trim().length > 0
+        ? [{ id: item.id, text: item.text }]
+        : [],
+    );
+  }
+
+  async function copyResponse(indexFromLatest = 1): Promise<boolean> {
+    const blocks = assistantBlocks();
+    const block = blocks[blocks.length - indexFromLatest];
+    if (!block) {
+      showCopyNotice(
+        indexFromLatest === 1
+          ? 'nothing to copy yet'
+          : `only ${blocks.length} response${blocks.length === 1 ? '' : 's'} available`,
+      );
+      return false;
+    }
+    const text = block.text.trim();
+    const copied = await copyToClipboard(text);
+    showCopyNotice(
+      copied
+        ? `copied ${indexFromLatest === 1 ? 'latest response' : `response #${indexFromLatest}`} · ${text.length.toLocaleString()} chars`
+        : 'clipboard unavailable',
+    );
+    return copied;
   }
 
   function setLive(text: string, reasoning: string): void {
@@ -770,6 +814,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             ...COMMANDS.map((entry) => `  ${entry.name.padEnd(12)} ${entry.description}`),
             '',
             'Keys: enter send · shift+enter newline · ctrl+k command palette · ctrl+b sessions',
+            'ctrl+y copies the latest response · /copy 2 copies an older response block',
             'click a session in the sidebar to open it · mouse wheel or pageup/pagedown scrolls',
             'ctrl+t or shift+tab toggles plan/build · esc cancels · ctrl+c exits',
             'Attach files with /attach <path> (repeatable); /detach clears the staged list.',
@@ -912,6 +957,27 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
         setSidebarIndex(index >= 0 ? index : 0);
         setSidebarVisible(true);
         setSidebarFocused(true);
+        return;
+      }
+      case '/copy': {
+        const requested = rest ? Number.parseInt(rest, 10) : 1;
+        if (!Number.isFinite(requested) || requested < 1) {
+          addItem({ type: 'error', text: 'Usage: /copy [n] — 1 is the latest response.' });
+          return;
+        }
+        const blocks = assistantBlocks();
+        if (blocks.length === 0) {
+          addItem({ type: 'notice', text: 'No response to copy yet.' });
+          return;
+        }
+        if (requested > blocks.length) {
+          addItem({
+            type: 'notice',
+            text: `Only ${blocks.length} response${blocks.length === 1 ? '' : 's'} in this session.`,
+          });
+          return;
+        }
+        await copyResponse(requested);
         return;
       }
       case '/search': {
@@ -1625,6 +1691,11 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       return;
     }
 
+    if (key.ctrl && inputValue === 'y') {
+      void copyResponse();
+      return;
+    }
+
     if (busyRef.current) {
       if (key.pageUp) {
         scrollBy(pageStepRef.current);
@@ -1907,21 +1978,23 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     ? `${spinner} running ${activeTool.name}${activeTool.args ? ` ${activeTool.args}` : ''}`
     : `${spinner} thinking`;
 
-  const footerLeft = exitArmed
-    ? 'press ctrl+c again to exit · esc cancels'
-    : approval
-      ? 'y allow once · s session · a always · n deny'
-      : sidebarFocused
-        ? '↑↓ select · enter open · esc close'
-        : busy
-          ? scrolled
-            ? 'scroll wheel · pageup/pagedown · esc cancels'
-            : 'esc cancel · ctrl+c exit'
-          : scrolled
-            ? 'scroll wheel · pageup/pagedown · esc latest'
-            : maxScroll > 0
-              ? 'enter send · wheel/pageup history · ctrl+k commands'
-              : 'enter send · ctrl+k commands · ctrl+b sessions';
+  const footerLeft = copyNotice
+    ? copyNotice
+    : exitArmed
+      ? 'press ctrl+c again to exit · esc cancels'
+      : approval
+        ? 'y allow once · s session · a always · n deny'
+        : sidebarFocused
+          ? '↑↓ select · enter open · esc close'
+          : busy
+            ? scrolled
+              ? 'scroll wheel · pageup/pagedown · esc cancels'
+              : 'esc cancel · ctrl+c exit'
+            : scrolled
+              ? 'scroll wheel · pageup/pagedown · esc latest'
+              : maxScroll > 0
+                ? 'enter send · wheel/pageup history · ctrl+k commands'
+                : 'enter send · ctrl+k commands · ctrl+b sessions';
 
   return (
     <Box width={width} height={height} flexDirection="row">
@@ -2040,7 +2113,12 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
           )}
         </Box>
 
-        <Footer left={footerLeft} right={footerRight} width={mainWidth} />
+        <Footer
+          left={footerLeft}
+          right={footerRight}
+          width={mainWidth}
+          leftColor={copyNotice ? palette.accent : undefined}
+        />
       </Box>
     </Box>
   );
