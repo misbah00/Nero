@@ -5,43 +5,85 @@ import { CodeBlock } from './CodeBlock.js';
 
 export { palette } from './palette.js';
 
-function renderInline(text: string, keyPrefix: string): ReactNode[] {
+type InlineStyle = 'plain' | 'bold' | 'code' | 'italic' | 'link-label' | 'link-url';
+
+interface InlineSegment {
+  text: string;
+  style: InlineStyle;
+}
+
+function parseInline(text: string): InlineSegment[] {
   const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g;
   const parts = text.split(pattern).filter((part) => part !== '');
-  return parts.map((part, index) => {
-    const key = `${keyPrefix}-${index}`;
+  const segments: InlineSegment[] = [];
+  for (const part of parts) {
     if (part.startsWith('**') && part.endsWith('**')) {
-      return (
-        <Text key={key} bold>
-          {part.slice(2, -2)}
-        </Text>
-      );
+      segments.push({ text: part.slice(2, -2), style: 'bold' });
+    } else if (part.startsWith('`') && part.endsWith('`')) {
+      segments.push({ text: part.slice(1, -1), style: 'code' });
+    } else if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      segments.push({ text: part.slice(1, -1), style: 'italic' });
+    } else {
+      const link = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      if (link) {
+        segments.push({ text: link[1] ?? '', style: 'link-label' });
+        segments.push({ text: ` (${link[2] ?? ''})`, style: 'link-url' });
+      } else {
+        segments.push({ text: part, style: 'plain' });
+      }
     }
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return (
-        <Text key={key} color={palette.cyan}>
-          {part.slice(1, -1)}
-        </Text>
-      );
+  }
+  return segments;
+}
+
+function renderSegments(segments: InlineSegment[], keyPrefix: string): ReactNode[] {
+  return segments.map((segment, index) => {
+    const key = `${keyPrefix}-${index}`;
+    switch (segment.style) {
+      case 'bold':
+        return (
+          <Text key={key} bold>
+            {segment.text}
+          </Text>
+        );
+      case 'code':
+        return (
+          <Text key={key} color={palette.cyan}>
+            {segment.text}
+          </Text>
+        );
+      case 'italic':
+        return (
+          <Text key={key} italic>
+            {segment.text}
+          </Text>
+        );
+      case 'link-label':
+        return (
+          <Text key={key} color={palette.cyan}>
+            {segment.text}
+          </Text>
+        );
+      case 'link-url':
+        return (
+          <Text key={key} color={palette.faint}>
+            {segment.text}
+          </Text>
+        );
+      default:
+        return <Text key={key}>{segment.text}</Text>;
     }
-    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
-      return (
-        <Text key={key} italic>
-          {part.slice(1, -1)}
-        </Text>
-      );
-    }
-    const link = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-    if (link) {
-      return (
-        <Text key={key}>
-          <Text color={palette.cyan}>{link[1]}</Text>
-          <Text dimColor> ({link[2]})</Text>
-        </Text>
-      );
-    }
-    return <Text key={key}>{part}</Text>;
   });
+}
+
+function renderInline(text: string, keyPrefix: string): ReactNode[] {
+  return renderSegments(parseInline(text), keyPrefix);
+}
+
+function plainInline(text: string): string {
+  return parseInline(text)
+    .map((segment) => segment.text)
+    .join('');
 }
 
 function splitTableRow(line: string): string[] {
@@ -67,42 +109,86 @@ function tableAlignments(line: string): Array<'left' | 'right' | 'center'> {
   });
 }
 
-function truncateCell(value: string, width: number): string {
-  if (width <= 0) return '';
-  if (value.length <= width) return value;
-  if (width === 1) return '…';
-  return `${value.slice(0, width - 1)}…`;
+interface PaddedCell {
+  leading: string;
+  trailing: string;
+  segments: InlineSegment[];
 }
 
-function padCell(value: string, width: number, align: 'left' | 'right' | 'center'): string {
-  const text = truncateCell(value, width);
-  const gap = Math.max(0, width - text.length);
-  if (align === 'right') return `${' '.repeat(gap)}${text}`;
+function fitSegments(segments: InlineSegment[], width: number): InlineSegment[] {
+  const total = segments.reduce((sum, segment) => sum + segment.text.length, 0);
+  if (total <= width) return segments;
+  if (width <= 0) return [];
+  const limit = Math.max(0, width - 1);
+  const fitted: InlineSegment[] = [];
+  let used = 0;
+  for (const segment of segments) {
+    if (used >= limit) break;
+    const slice = segment.text.slice(0, limit - used);
+    if (!slice) continue;
+    fitted.push({ ...segment, text: slice });
+    used += slice.length;
+    if (slice.length < segment.text.length) break;
+  }
+  fitted.push({ text: '…', style: 'plain' });
+  return fitted;
+}
+
+function padCellSegments(
+  cell: string,
+  width: number,
+  align: 'left' | 'right' | 'center',
+  header: boolean,
+): PaddedCell {
+  const source: InlineSegment[] = header
+    ? [{ text: plainInline(cell), style: 'plain' }]
+    : parseInline(cell);
+  const segments = fitSegments(source, width);
+  const length = segments.reduce((sum, segment) => sum + segment.text.length, 0);
+  const gap = Math.max(0, width - length);
+  if (align === 'right') return { leading: ' '.repeat(gap), trailing: '', segments };
   if (align === 'center') {
     const left = Math.floor(gap / 2);
-    return `${' '.repeat(left)}${text}${' '.repeat(gap - left)}`;
+    return { leading: ' '.repeat(left), trailing: ' '.repeat(gap - left), segments };
   }
-  return `${text}${' '.repeat(gap)}`;
+  return { leading: '', trailing: ' '.repeat(gap), segments };
 }
 
 function tableWidths(rows: string[][], available: number): number[] {
-  const columns = Math.max(...rows.map((row) => row.length));
+  const columns = Math.max(1, ...rows.map((row) => row.length));
   const natural = Array.from({ length: columns }, (_, column) =>
-    Math.max(3, ...rows.map((row) => (row[column] ?? '').length)),
+    Math.max(3, ...rows.map((row) => plainInline(row[column] ?? '').length)),
   );
   const separators = Math.max(0, columns - 1) * 3;
   const total = natural.reduce((sum, width) => sum + width, 0) + separators;
   if (total <= available) return natural;
 
+  // Water-fill: short columns keep their natural width and the remaining
+  // space is shared between the wide ones, instead of squeezing every column.
   const usable = Math.max(columns * 3, available - separators);
-  const scale = usable / Math.max(1, natural.reduce((sum, width) => sum + width, 0));
-  const widths = natural.map((width) => Math.max(3, Math.floor(width * scale)));
+  let low = 3;
+  let high = Math.max(3, ...natural);
+  for (let iteration = 0; iteration < 24; iteration += 1) {
+    const mid = (low + high) / 2;
+    const used = natural.reduce((sum, width) => sum + Math.min(width, mid), 0);
+    if (used <= usable) low = mid;
+    else high = mid;
+  }
+  const widths = natural.map((width) => Math.max(3, Math.min(width, Math.floor(low))));
   let remainder = usable - widths.reduce((sum, width) => sum + width, 0);
-  let index = 0;
-  while (remainder > 0 && widths.length > 0) {
-    widths[index % widths.length] = (widths[index % widths.length] ?? 3) + 1;
-    remainder -= 1;
-    index += 1;
+  const order = widths
+    .map((width, index) => ({ index, room: natural[index]! - width }))
+    .filter((entry) => entry.room > 0)
+    .sort((a, b) => b.room - a.room);
+  let cursor = 0;
+  const guard = order.length * Math.max(1, ...natural);
+  while (remainder > 0 && order.length > 0 && cursor < guard) {
+    const entry = order[cursor % order.length]!;
+    if ((widths[entry.index] ?? 0) < (natural[entry.index] ?? 0)) {
+      widths[entry.index] = (widths[entry.index] ?? 3) + 1;
+      remainder -= 1;
+    }
+    cursor += 1;
   }
   return widths;
 }
@@ -112,10 +198,20 @@ function renderTable(rows: string[][], alignments: Array<'left' | 'right' | 'cen
   const renderRow = (cells: string[], header: boolean, rowKey: string): React.ReactElement => (
     <Text key={rowKey} wrap="truncate">
       {cells.map((cell, index) => {
-        const pad = padCell(cell, widths[index] ?? 3, alignments[index] ?? 'left');
+        const padded = padCellSegments(
+          cell,
+          widths[index] ?? 3,
+          alignments[index] ?? 'left',
+          header,
+        );
         return (
-          <Text key={`${rowKey}-${index}`} bold={header} color={header ? palette.text : undefined}>
-            {index === 0 ? pad : ` │ ${pad}`}
+          <Text key={`${rowKey}-${index}`}>
+            {index === 0 ? null : <Text color={palette.border}> │ </Text>}
+            <Text bold={header} color={header ? palette.accentSoft : palette.text}>
+              {padded.leading}
+              {renderSegments(padded.segments, `${rowKey}-${index}`)}
+              {padded.trailing}
+            </Text>
           </Text>
         );
       })}
@@ -209,7 +305,7 @@ export function Markdown({
 
     if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
       blocks.push(
-        <Text key={`rule-${index}`} color={palette.faint} wrap="truncate">
+        <Text key={`rule-${index}`} color={palette.border} wrap="truncate">
           {'─'.repeat(Math.min(available, 80))}
         </Text>,
       );
@@ -220,9 +316,9 @@ export function Markdown({
     const quote = line.match(/^>\s?(.*)$/);
     if (quote) {
       blocks.push(
-        <Box key={`quote-${index}`} paddingLeft={2}>
-          <Text color={palette.borderActive}>│ </Text>
-          <Text dimColor italic>
+        <Box key={`quote-${index}`} paddingLeft={1}>
+          <Text color={palette.accentSoft}>▏ </Text>
+          <Text color={palette.muted} italic>
             {renderInline(quote[1] ?? '', `quote-${index}`)}
           </Text>
         </Box>,
@@ -261,8 +357,12 @@ export function Markdown({
         <Box key={`task-${index}`} paddingLeft={1}>
           <Text>
             {task[1]}
-            <Text color={checked ? palette.green : palette.faint}>{checked ? '☑ ' : '☐ '}</Text>
-            <Text dimColor={checked}>{renderInline(task[3] ?? '', `task-${index}`)}</Text>
+            <Text color={checked ? palette.green : palette.faint} bold>
+              {checked ? '☑ ' : '☐ '}
+            </Text>
+            <Text color={checked ? palette.muted : palette.text}>
+              {renderInline(task[3] ?? '', `task-${index}`)}
+            </Text>
           </Text>
         </Box>,
       );

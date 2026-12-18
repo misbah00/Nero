@@ -13,7 +13,16 @@ export interface CodeBlockProps {
 function DiffBlock({ code }: { code: string }): React.ReactElement {
   const lines = useMemo(() => code.replace(/\r/g, '').split('\n'), [code]);
   return (
-    <Box flexDirection="column" paddingLeft={2}>
+    <Box
+      flexDirection="column"
+      borderStyle="single"
+      borderTop={false}
+      borderBottom={false}
+      borderRight={false}
+      borderLeft
+      borderLeftColor={palette.borderActive}
+      paddingLeft={1}
+    >
       <Text color={palette.faint}>diff</Text>
       {lines.map((line, index) => {
         let color: string | undefined;
@@ -63,8 +72,17 @@ export const CodeBlock = memo(function CodeBlock({
   }
 
   return (
-    <Box flexDirection="column" paddingLeft={2}>
-      {language ? <Text color={palette.faint}>{language}</Text> : null}
+    <Box
+      flexDirection="column"
+      borderStyle="single"
+      borderTop={false}
+      borderBottom={false}
+      borderRight={false}
+      borderLeft
+      borderLeftColor={palette.borderActive}
+      paddingLeft={1}
+    >
+      {language ? <Text color={palette.accentSoft}>{language}</Text> : null}
       <Text>{highlighted.replace(/\n$/, '') || ' '}</Text>
     </Box>
   );

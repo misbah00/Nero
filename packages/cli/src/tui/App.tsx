@@ -137,6 +137,12 @@ const TranscriptView = React.memo(function TranscriptView({
   const contentFits = contentHeight <= chatHeight;
   const renderedItems = following ? tailWindow(allItems, chatWidth, chatHeight) : allItems;
   const empty = allItems.length === 0;
+  const centerWelcome = empty && chatHeight >= 17;
+  const justify = centerWelcome
+    ? 'center'
+    : following || contentFits
+      ? 'flex-end'
+      : 'flex-start';
 
   return (
     <Box width={chatWidth + 5} height={chatHeight} flexShrink={0} flexDirection="row">
@@ -146,9 +152,9 @@ const TranscriptView = React.memo(function TranscriptView({
         height={chatHeight}
         flexShrink={0}
         flexDirection="column"
-        justifyContent={following || contentFits ? 'flex-end' : 'flex-start'}
+        justifyContent={justify}
         overflow="hidden"
-        contentOffsetY={following || contentFits ? 0 : effectiveTop}
+        contentOffsetY={following || contentFits || centerWelcome ? 0 : effectiveTop}
       >
         <Box width={chatWidth} flexDirection="column" flexShrink={0}>
           {empty ? (
@@ -159,12 +165,15 @@ const TranscriptView = React.memo(function TranscriptView({
             ))
           )}
           {activeTool && !approval ? (
-            <Box marginTop={1} flexShrink={0}>
+            <Box marginTop={1} flexDirection="row" flexShrink={0}>
+              <Box width={2} flexShrink={0} />
               <Text wrap="truncate">
                 <AnimatedSpinner color={p.accent} />
-                <Text bold>{activeTool.name}</Text>
-                {activeTool.args ? <Text dimColor> {activeTool.args}</Text> : null}
-                <Text dimColor>  running…</Text>
+                <Text bold color={p.text}>
+                  {activeTool.name}
+                </Text>
+                {activeTool.args ? <Text color={p.faint}> {activeTool.args}</Text> : null}
+                <Text color={p.muted}>  running…</Text>
               </Text>
             </Box>
           ) : null}
@@ -274,15 +283,16 @@ function wrappedLines(text: string, width: number): number {
 }
 
 function estimateItemHeight(item: StaticItem, width: number): number {
+  const contentWidth = Math.max(10, width - 2);
   switch (item.type) {
     case 'user':
-      return 1 + wrappedLines(item.text, width);
+      return 1 + wrappedLines(item.text, contentWidth);
     case 'assistant':
-      return 2 + wrappedLines(item.text, width);
+      return 2 + wrappedLines(item.text, contentWidth);
     case 'notice':
-      return wrappedLines(item.text, width);
+      return wrappedLines(item.text, contentWidth);
     case 'error':
-      return 1 + wrappedLines(item.text, width);
+      return 1 + wrappedLines(item.text, contentWidth);
     case 'tool': {
       const lines = item.output ? item.output.replace(/\r/g, '').split('\n') : [];
       const shown = Math.min(6, lines.length);
@@ -1854,6 +1864,24 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const sidebarInline = sidebarVisible && !sidebarFull;
   const mainWidth = sidebarInline ? Math.max(30, width - sidebarWidth) : width;
   const innerWidth = Math.max(20, mainWidth - 4);
+  const chatWidth = Math.max(20, mainWidth - 5);
+  const liveItem: StaticItem | null = liveText
+    ? { id: 'live-response', type: 'assistant', text: liveText, streaming: true }
+    : null;
+
+  // Hooks must run before any early return so opening the palette or focusing
+  // the sidebar never changes the hook order (React error #300).
+  const allItems = useMemo(
+    () => (liveItem ? [...items, liveItem] : items),
+    [items, liveItem],
+  );
+
+  const contentHeight = useMemo(
+    () =>
+      allItems.reduce((sum, item) => sum + estimateItemHeight(item, chatWidth), 0) +
+      (activeTool && !approval ? 2 : 0),
+    [allItems, activeTool, approval, chatWidth],
+  );
 
   if (sidebarFull) {
     return (
@@ -1890,6 +1918,8 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     .join(' · ');
 
   if (paletteOpen) {
+    const paletteWidth = Math.min(78, Math.max(24, width - 8));
+    const paletteHeight = Math.min(24, Math.max(8, height - 8));
     return (
       <Box width={width} height={height} flexDirection="column">
         <MainHeader
@@ -1904,13 +1934,19 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
           showBrand
         />
         <Divider width={width} />
-        <Box width={width} flexGrow={1} paddingX={2}>
+        <Box
+          width={width}
+          flexGrow={1}
+          paddingX={2}
+          alignItems="center"
+          justifyContent="center"
+        >
           <CommandPalette
             query={paletteQuery}
             commands={filteredCommands}
             index={paletteIndex}
-            width={Math.max(24, width - 4)}
-            height={height - 3}
+            width={paletteWidth}
+            height={paletteHeight}
           />
         </Box>
         <Footer left="↑↓ navigate · enter select · esc close" right={footerRight} width={width} />
@@ -1951,23 +1987,6 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     dockHeight = Math.min(dockHeight, maxDock);
   }
   const chatHeight = Math.max(3, height - 3 - dockHeight);
-  const chatWidth = Math.max(20, mainWidth - 5);
-
-  const liveItem: StaticItem | null = liveText
-    ? { id: 'live-response', type: 'assistant', text: liveText, streaming: true }
-    : null;
-
-  const allItems = useMemo(
-    () => (liveItem ? [...items, liveItem] : items),
-    [items, liveItem],
-  );
-
-  const contentHeight = useMemo(
-    () =>
-      allItems.reduce((sum, item) => sum + estimateItemHeight(item, chatWidth), 0) +
-      (activeTool && !approval ? 2 : 0),
-    [allItems, activeTool, approval, chatWidth],
-  );
 
   const maxScroll = Math.max(0, contentHeight - chatHeight);
   maxScrollRef.current = maxScroll;
@@ -2062,10 +2081,10 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             <>
               {reasoningVisible ? (
                 <Box height={1} flexShrink={0} paddingX={2}>
-                  <Text color={palette.accentSoft} wrap="truncate">
+                  <Text color={palette.accent} wrap="truncate">
                     ✳{' '}
                   </Text>
-                  <Text dimColor italic wrap="truncate">
+                  <Text color={palette.muted} italic wrap="truncate">
                     {fit(
                       tailLines(liveReasoning, 1).replace(/\s+/g, ' ').trim() || 'thinking…',
                       Math.max(10, innerWidth - 4),
@@ -2078,8 +2097,13 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
                 <Box flexDirection="column" flexShrink={0} paddingX={2} height={suggestionRows}>
                   {suggestions.slice(0, suggestionRows).map((command) => (
                     <Text key={command.name} wrap="truncate">
-                      <Text color={palette.cyan}>{command.name.padEnd(12)}</Text>
-                      <Text dimColor> {command.description}</Text>
+                      <Text bold color={palette.accent}>
+                        ›{' '}
+                      </Text>
+                      <Text bold color={palette.cyan}>
+                        {command.name.padEnd(12)}
+                      </Text>
+                      <Text color={palette.muted}> {command.description}</Text>
                     </Text>
                   ))}
                 </Box>
@@ -2087,12 +2111,15 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
 
               {attachmentRows > 0 ? (
                 <Box height={1} flexShrink={0} paddingX={2}>
-                  <Text color={palette.accent} wrap="truncate">
-                    📎{' '}
-                    <Text dimColor>
+                  <Text wrap="truncate">
+                    <Text bold color={palette.accent}>
+                      ATTACH
+                    </Text>
+                    <Text color={palette.faint}>  </Text>
+                    <Text color={palette.muted}>
                       {fit(
                         attachments.map((attachment) => attachment.name ?? attachment.path).join(' · '),
-                        Math.max(10, innerWidth - 3),
+                        Math.max(10, innerWidth - 9),
                       )}
                     </Text>
                   </Text>

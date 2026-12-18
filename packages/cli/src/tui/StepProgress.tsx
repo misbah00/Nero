@@ -1,5 +1,6 @@
 import React, { memo } from 'react';
 import { Box, Text } from 'ink';
+import { palette } from './palette.js';
 
 export interface StepProgressProps {
   current: number;
@@ -22,11 +23,11 @@ export const StepProgress = memo(function StepProgress({
 
   return (
     <Box>
-      <Text color="#7bd88f" bold>
+      <Text color={palette.green} bold>
         {'█'.repeat(filled)}
       </Text>
-      <Text dimColor>{'░'.repeat(empty)}</Text>
-      <Text dimColor>
+      <Text color={palette.faint}>{'░'.repeat(empty)}</Text>
+      <Text color={palette.muted}>
         {'  '}
         {safeCurrent}/{safeTotal} ({percentage}%)
       </Text>

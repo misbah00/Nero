@@ -106,12 +106,18 @@ export function Sidebar(props: {
       paddingX={1}
     >
       <Box>
-        <Text bold color={palette.accent}>
-          ◆ nero
+        <Text wrap="truncate">
+          <Text backgroundColor={palette.accent} color="#0b0c10" bold>
+            ◆
+          </Text>
+          <Text bold color={palette.accent}>
+            {' '}
+            nero
+          </Text>
+          <Text color={palette.faint}> terminal</Text>
         </Text>
-        <Text dimColor>  terminal</Text>
       </Box>
-      <Text dimColor wrap="truncate">
+      <Text color={palette.muted} wrap="truncate">
         {fit(props.workspace, contentWidth)}
       </Text>
       <Box marginTop={1}>
@@ -123,34 +129,40 @@ export function Sidebar(props: {
         <Text bold color={palette.muted}>
           SESSIONS
         </Text>
-        <Text dimColor>{props.sessions.length}</Text>
+        <Text backgroundColor={palette.surfaceRaised} color={palette.muted}>
+          {` ${props.sessions.length} `}
+        </Text>
       </Box>
 
       <Box height={slotCount} flexShrink={0} flexDirection="column" overflow="hidden">
         {visible.length === 0 ? (
-          <Text dimColor>  no sessions yet</Text>
+          <Text color={palette.faint}>  no sessions yet</Text>
         ) : (
           visible.map((session, index) => {
             const absolute = start + index;
             const isCurrent = session.id === props.currentSessionId;
             const isSelected = absolute === selected;
             const marker = isSelected ? '▸' : isCurrent ? '●' : ' ';
-            const title = fit(session.title || 'Untitled', contentWidth - 3);
-            const line = fit(`${marker} ${title}`, contentWidth).padEnd(contentWidth);
-            const color = isSelected
-              ? palette.text
-              : isCurrent
-                ? palette.green
-                : palette.muted;
+            const titleWidth = Math.max(1, contentWidth - 2);
+            const title = fit(session.title || 'Untitled', titleWidth).padEnd(titleWidth);
             return (
               <Text
                 key={session.id}
-                color={color}
-                bold={isSelected || isCurrent}
-                backgroundColor={isSelected ? palette.surface : undefined}
+                backgroundColor={isSelected ? palette.surfaceRaised : undefined}
                 wrap="truncate"
               >
-                {line}
+                <Text
+                  bold
+                  color={isSelected ? palette.accent : isCurrent ? palette.accentSoft : palette.faint}
+                >
+                  {`${marker} `}
+                </Text>
+                <Text
+                  color={isSelected || isCurrent ? palette.text : palette.muted}
+                  bold={isSelected || isCurrent}
+                >
+                  {title}
+                </Text>
               </Text>
             );
           })
@@ -163,22 +175,35 @@ export function Sidebar(props: {
           {'─'.repeat(contentWidth)}
         </Text>
       </Box>
-      <Text>
+      <Text wrap="truncate">
         <ModePill mode={props.mode} />
-        <Text dimColor>{props.busy ? '  working' : '  ready'}</Text>
+        <Text color={props.busy ? palette.accent : palette.green}>  ● </Text>
+        <Text color={palette.muted}>{props.busy ? 'working' : 'ready'}</Text>
       </Text>
-      <Text dimColor wrap="truncate">
+      <Text color={palette.muted} wrap="truncate">
         {fit(props.model, contentWidth)}
       </Text>
-      <Text dimColor>
+      <Text color={palette.faint} wrap="truncate">
         {props.tokens ? `${props.tokens.toLocaleString()} tokens` : 'no tokens yet'}
       </Text>
       <Box marginBottom={1} flexDirection="column">
-        <Text dimColor>
-          ctrl+k palette
+        <Text wrap="truncate">
+          <Text color={palette.cyan}>ctrl+k</Text>
+          <Text color={palette.faint}> palette</Text>
         </Text>
-        <Text dimColor wrap="truncate">
-          {props.focused ? '↑↓ select · enter' : 'ctrl+b sessions'}
+        <Text wrap="truncate">
+          {props.focused ? (
+            <>
+              <Text color={palette.cyan}>↑↓</Text>
+              <Text color={palette.faint}> select · </Text>
+              <Text color={palette.cyan}>enter</Text>
+            </>
+          ) : (
+            <>
+              <Text color={palette.cyan}>ctrl+b</Text>
+              <Text color={palette.faint}> sessions</Text>
+            </>
+          )}
         </Text>
       </Box>
     </Box>
@@ -196,16 +221,17 @@ export function MainHeader(props: {
   width: number;
   showBrand: boolean;
 }): React.ReactElement {
-  const compact = props.width < 72;
+  const compact = props.width < 72 || (props.showBrand && props.width < 92);
   const veryCompact = props.width < 52;
   const showModel = !compact;
   const showStatus = props.busy && !veryCompact;
   const showHistory = props.scrolled && !veryCompact;
   const modelRoom = showModel ? Math.min(24, Math.max(10, Math.floor(props.width * 0.24))) : 0;
   const statusRoom = showStatus ? Math.min(18, Math.max(8, props.width - 38)) : 0;
+  const brandRoom = props.showBrand ? 9 : 0;
   const rightRoom =
-    (showHistory ? 9 : 0) + (showStatus ? statusRoom + 4 : 0) + 10 + (showModel ? modelRoom + 1 : 0);
-  const titleRoom = Math.max(8, props.width - 4 - rightRoom);
+    (showHistory ? 11 : 0) + (showStatus ? statusRoom + 4 : 0) + 7 + (showModel ? modelRoom + 1 : 0);
+  const titleRoom = Math.max(8, props.width - 5 - rightRoom - brandRoom);
   return (
     <Box height={1} flexShrink={0} paddingX={2} justifyContent="space-between">
       <Text wrap="truncate">
@@ -214,21 +240,23 @@ export function MainHeader(props: {
             <Text bold color={palette.accent}>
               ◆ nero
             </Text>
-            <Text dimColor> / </Text>
+            <Text color={palette.faint}> / </Text>
           </>
         ) : null}
-        <Text bold>{fit(props.title || 'New conversation', titleRoom)}</Text>
+        <Text bold color={palette.text}>
+          {fit(props.title || 'New conversation', titleRoom)}
+        </Text>
       </Text>
       <Text wrap="truncate">
         {showHistory ? <Text color={palette.accentSoft}>↑ history  </Text> : null}
         {showStatus ? (
           <>
             <Text color={palette.accent}>{props.spinner} </Text>
-            <Text dimColor>{fit(props.status, statusRoom)}  </Text>
+            <Text color={palette.muted}>{fit(props.status, statusRoom)}  </Text>
           </>
         ) : null}
         <ModePill mode={props.mode} />
-        {showModel ? <Text dimColor> {fit(props.model, modelRoom)}</Text> : null}
+        {showModel ? <Text color={palette.muted}> {fit(props.model, modelRoom)}</Text> : null}
       </Text>
     </Box>
   );
@@ -271,40 +299,76 @@ export function Footer({
   );
 }
 
+const WELCOME_SUGGESTIONS = [
+  'Explain this repository and its architecture',
+  'Find and fix the failing tests',
+  'Add a small feature and update the docs',
+];
+
 export function Welcome({ workspace, width }: { workspace: string; width: number }): React.ReactElement {
+  const innerWidth = Math.max(20, Math.min(width, 78));
   return (
-    <Box flexDirection="column" marginTop={1}>
-      <Text>
-        <Text bold color={palette.accent}>
-          ◆ Nero
-        </Text>
-        <Text dimColor> · personal coding agent</Text>
-      </Text>
-      <Text dimColor wrap="wrap">
-        Describe what you want to build or fix. Nero reads AGENTS.md and NERO.md for project instructions.
-      </Text>
-      <Box marginTop={1} flexDirection="column">
-        <Text dimColor>TRY</Text>
+    <Box width={width} alignItems="center" flexDirection="column">
+      <Box width={innerWidth} flexDirection="column">
         <Text wrap="truncate">
-          <Text color={palette.accent}>› </Text>Explain this repository and its architecture
+          <Text backgroundColor={palette.accent} color="#0b0c10" bold>
+            ◆
+          </Text>
+          <Text bold color={palette.accent}>
+            {' '}
+            Nero
+          </Text>
+          <Text color={palette.faint}> · personal coding agent</Text>
         </Text>
-        <Text wrap="truncate">
-          <Text color={palette.accent}>› </Text>Find and fix the failing tests
-        </Text>
-        <Text wrap="truncate">
-          <Text color={palette.accent}>› </Text>Add a small feature and update the docs
-        </Text>
-      </Box>
-      <Box marginTop={1} flexDirection="column">
-        <Text dimColor wrap="truncate">
-          <Text color={palette.cyan}>/help</Text> commands ·{' '}
-          <Text color={palette.cyan}>ctrl+k</Text> palette ·{' '}
-          <Text color={palette.cyan}>ctrl+b</Text> sessions ·{' '}
-          <Text color={palette.cyan}>ctrl+t</Text> mode
-        </Text>
-        <Text dimColor wrap="truncate">
-          {fit(`workspace ${workspace}`, Math.max(10, width - 2))}
-        </Text>
+        <Box marginTop={1}>
+          <Text bold color={palette.text}>
+            What are we building today?
+          </Text>
+        </Box>
+        <Box marginTop={1}>
+          <Text color={palette.muted} wrap="wrap">
+            Describe what you want to build or fix. Nero reads the workspace, remembers across sessions,
+            and follows the instruction file of the active profile (AGENTS.md, NERO.md or NERO-DEFENSIVE.md).
+          </Text>
+        </Box>
+        <Box marginTop={1}>
+          <Text color={palette.border} wrap="truncate">
+            {'─'.repeat(innerWidth)}
+          </Text>
+        </Box>
+        <Box marginTop={1} flexDirection="column">
+          <Text bold color={palette.faint}>
+            SUGGESTIONS
+          </Text>
+          {WELCOME_SUGGESTIONS.map((suggestion, index) => (
+            <Box key={suggestion} width={innerWidth} justifyContent="space-between">
+              <Text wrap="truncate">
+                <Text bold color={palette.accent}>
+                  {`0${index + 1}`}
+                </Text>
+                <Text color={palette.text}>{`  ${fit(suggestion, Math.max(8, innerWidth - 6))}`}</Text>
+              </Text>
+              <Text color={palette.faint}>↗</Text>
+            </Box>
+          ))}
+        </Box>
+        <Box marginTop={1} flexDirection="column">
+          <Text color={palette.faint} wrap="truncate">
+            <Text color={palette.cyan}>/help</Text> commands{'  '}
+            <Text color={palette.border}>·</Text>
+            {'  '}
+            <Text color={palette.cyan}>ctrl+k</Text> palette{'  '}
+            <Text color={palette.border}>·</Text>
+            {'  '}
+            <Text color={palette.cyan}>ctrl+b</Text> sessions{'  '}
+            <Text color={palette.border}>·</Text>
+            {'  '}
+            <Text color={palette.cyan}>ctrl+t</Text> mode
+          </Text>
+          <Text color={palette.muted} wrap="truncate">
+            {fit(`workspace ${workspace}`, innerWidth)}
+          </Text>
+        </Box>
       </Box>
     </Box>
   );
@@ -318,14 +382,18 @@ export function UserMessage({
   streaming?: boolean;
 }): React.ReactElement {
   return (
-    <Box marginTop={1} flexDirection="column" flexShrink={0}>
-      <Text wrap="wrap">
+    <Box marginTop={1} flexDirection="row" flexShrink={0}>
+      <Box width={2} flexShrink={0}>
         <Text bold color={palette.accent}>
-          ❯{' '}
+          ❯
         </Text>
-        <Text bold>{text}</Text>
+      </Box>
+      <Box flexDirection="column" flexGrow={1}>
+        <Text bold color={palette.text} wrap="wrap">
+          {text}
+        </Text>
         <StreamingCursor show={streaming ?? false} />
-      </Text>
+      </Box>
     </Box>
   );
 }
@@ -340,31 +408,50 @@ export function AssistantMessage({
   width?: number;
 }): React.ReactElement {
   const isStreaming = streaming ?? false;
+  const contentWidth = Math.max(10, width - 2);
   return (
-    <Box marginTop={1} flexDirection="column" flexShrink={0}>
-      <Markdown text={text} streaming={isStreaming} width={width} />
-      <StreamingCursor show={isStreaming} />
+    <Box marginTop={1} flexDirection="row" flexShrink={0}>
+      <Box width={2} flexShrink={0}>
+        <Text bold color={palette.accent}>
+          ◆
+        </Text>
+      </Box>
+      <Box width={contentWidth} flexDirection="column" flexShrink={0}>
+        <Markdown text={text} streaming={isStreaming} width={contentWidth} />
+        <StreamingCursor show={isStreaming} />
+      </Box>
     </Box>
   );
 }
 
 export function Notice({ text }: { text: string }): React.ReactElement {
   return (
-    <Box marginTop={0} flexShrink={0}>
-      <Text wrap="wrap">
-        <Text color={palette.faint}>· </Text>
-        <Text dimColor>{text}</Text>
-      </Text>
+    <Box marginTop={0} flexDirection="row" flexShrink={0}>
+      <Box width={2} flexShrink={0}>
+        <Text color={palette.faint}>·</Text>
+      </Box>
+      <Box flexGrow={1}>
+        <Text color={palette.muted} wrap="wrap">
+          {text}
+        </Text>
+      </Box>
     </Box>
   );
 }
 
 export function ErrorMessage({ text }: { text: string }): React.ReactElement {
   return (
-    <Box marginTop={1} flexShrink={0}>
-      <Text color={palette.red} wrap="wrap">
-        ✖ {text}
-      </Text>
+    <Box marginTop={1} flexDirection="row" flexShrink={0}>
+      <Box width={2} flexShrink={0}>
+        <Text color={palette.red} bold>
+          ✖
+        </Text>
+      </Box>
+      <Box flexGrow={1}>
+        <Text color={palette.red} wrap="wrap">
+          {text}
+        </Text>
+      </Box>
     </Box>
   );
 }
@@ -393,7 +480,7 @@ function toolOutputLines(output: string, isError: boolean, maxLines: number): Re
   });
   if (remainder > 0) {
     nodes.push(
-      <Text key="out-rest" dimColor>
+      <Text key="out-rest" color={palette.faint}>
         … {remainder} more line{remainder === 1 ? '' : 's'}
       </Text>,
     );
@@ -425,10 +512,14 @@ export function ToolCard({
       paddingLeft={1}
     >
       <Text wrap="truncate">
-        <Text color={item.isError ? palette.red : palette.green}>{item.isError ? '✖' : '⏺'} </Text>
-        <Text bold>{item.name}</Text>
-        {item.args ? <Text dimColor> {item.args}</Text> : null}
-        {item.durationMs > 0 ? <Text dimColor>{`  ${item.durationMs}ms`}</Text> : null}
+        <Text bold color={item.isError ? palette.red : palette.green}>
+          {item.isError ? '✖' : '⏺'}{' '}
+        </Text>
+        <Text bold color={palette.text}>
+          {item.name}
+        </Text>
+        {item.args ? <Text color={palette.faint}> {item.args}</Text> : null}
+        {item.durationMs > 0 ? <Text color={palette.faint}>{`  ${item.durationMs}ms`}</Text> : null}
       </Text>
       {item.output && maxLines > 0 ? (
         <Box flexDirection="column" paddingLeft={1}>
@@ -456,12 +547,14 @@ export function PlanCard({
       borderColor={palette.accentSoft}
       paddingX={1}
     >
-      <Text bold color={palette.accent}>
-        PLAN {item.mode.toUpperCase()}
+      <Text bold>
+        <Text color={palette.accent}>PLAN</Text>
+        <Text color={palette.faint}> · </Text>
+        <Text color={palette.accentSoft}>{item.mode.toUpperCase()}</Text>
       </Text>
       {item.steps.map((step, index) => (
-        <Text key={`step-${index}`} wrap="wrap">
-          <Text color={palette.accent}>{`${index + 1}. `}</Text>
+        <Text key={`step-${index}`} wrap="wrap" color={palette.text}>
+          <Text bold color={palette.accent}>{`${index + 1}. `}</Text>
           {step}
         </Text>
       ))}
@@ -532,15 +625,17 @@ export function ApprovalPanel({
           <Text bold color={palette.accent}>
             APPROVAL REQUIRED
           </Text>
-          <Text dimColor>{`  ${fit(action, 20)}`}</Text>
+          <Text color={palette.muted}>{`  ${fit(action, 20)}`}</Text>
         </Text>
-        <Text color={riskColor} bold>
-          {risk}
+        <Text backgroundColor={riskColor} color="#0b0c10" bold>
+          {` ${risk.toUpperCase()} `}
         </Text>
       </Box>
-      <Text wrap="truncate">{fit(summary, Math.max(10, (width ?? 80) - 6))}</Text>
+      <Text color={palette.text} wrap="truncate">
+        {fit(summary, Math.max(10, (width ?? 80) - 6))}
+      </Text>
       {detail && diffLines.length === 0 ? (
-        <Text dimColor wrap="truncate">
+        <Text color={palette.muted} wrap="truncate">
           {fit(detail, Math.max(10, (width ?? 80) - 6))}
         </Text>
       ) : null}
@@ -561,7 +656,7 @@ export function ApprovalPanel({
             );
           })}
           {diffLines.length > maxDiffLines ? (
-            <Text dimColor>… {diffLines.length - maxDiffLines} more diff lines</Text>
+            <Text color={palette.faint}>… {diffLines.length - maxDiffLines} more diff lines</Text>
           ) : null}
         </Box>
       ) : null}
@@ -570,25 +665,26 @@ export function ApprovalPanel({
           <Text color={palette.green} bold>
             y
           </Text>
-          <Text dimColor> allow once</Text>
+          <Text color={palette.muted}> allow once</Text>
           {canRemember ? (
             <>
-              <Text dimColor> · </Text>
+              <Text color={palette.faint}> · </Text>
               <Text color={palette.accent} bold>
                 s
               </Text>
-              <Text dimColor> session · </Text>
+              <Text color={palette.muted}> session</Text>
+              <Text color={palette.faint}> · </Text>
               <Text color={palette.accent} bold>
                 a
               </Text>
-              <Text dimColor> always</Text>
+              <Text color={palette.muted}> always</Text>
             </>
           ) : null}
-          <Text dimColor> · </Text>
+          <Text color={palette.faint}> · </Text>
           <Text color={palette.red} bold>
             n
           </Text>
-          <Text dimColor> deny</Text>
+          <Text color={palette.muted}> deny</Text>
         </Text>
       </Box>
     </Box>
@@ -686,8 +782,10 @@ export function PromptInput({
               <Text bold color={palette.accent}>
                 {prefix}
               </Text>
-              <Text inverse> </Text>
-              <Text dimColor> Ask Nero anything…</Text>
+              <Text inverse color={palette.accent}>
+                {' '}
+              </Text>
+              <Text color={palette.faint}> Ask Nero anything…</Text>
             </Text>
           );
         }
@@ -697,7 +795,7 @@ export function PromptInput({
               <Text bold color={palette.faint}>
                 {prefix}
               </Text>
-              <Text dimColor>{status ?? 'Nero is working…'}</Text>
+              <Text color={palette.muted}>{status ?? 'Nero is working…'}</Text>
             </Text>
           );
         }
@@ -710,20 +808,20 @@ export function PromptInput({
               <Text bold color={palette.accent}>
                 {prefix}
               </Text>
-              <Text>{before}</Text>
+              <Text color={palette.text}>{before}</Text>
               <Text inverse color={palette.text}>
                 {char}
               </Text>
-              <Text>{after}</Text>
+              <Text color={palette.text}>{after}</Text>
             </Text>
           );
         }
         return (
-          <Text key={`row-${index}`} wrap="truncate" dimColor={disabled}>
+          <Text key={`row-${index}`} wrap="truncate">
             <Text bold color={disabled ? palette.faint : palette.accent}>
               {prefix}
             </Text>
-            <Text>{text || ' '}</Text>
+            <Text color={disabled ? palette.faint : palette.text}>{text || ' '}</Text>
           </Text>
         );
       })}
@@ -745,12 +843,14 @@ export function CommandPalette({
   height: number;
 }): React.ReactElement {
   const innerWidth = Math.max(12, width - 4);
-  const listRows = Math.max(1, height - 5);
+  const listRows = Math.max(1, height - 4);
   const selected = Math.max(0, Math.min(index, commands.length - 1));
   let start = 0;
   if (selected >= listRows) start = selected - listRows + 1;
   if (start + listRows > commands.length) start = Math.max(0, commands.length - listRows);
   const visible = commands.slice(start, start + listRows);
+  const nameWidth = 13;
+  const descWidth = Math.max(4, innerWidth - 2 - nameWidth - 1);
 
   return (
     <Box
@@ -767,10 +867,16 @@ export function CommandPalette({
           <Text bold color={palette.accent}>
             ❯{' '}
           </Text>
-          {query || <Text dimColor>command…</Text>}
-          <Text inverse> </Text>
+          {query ? (
+            <Text color={palette.text}>{query}</Text>
+          ) : (
+            <Text color={palette.faint}>command…</Text>
+          )}
+          <Text inverse color={palette.accent}>
+            {' '}
+          </Text>
         </Text>
-        <Text dimColor>
+        <Text color={palette.faint}>
           {commands.length} command{commands.length === 1 ? '' : 's'}
         </Text>
       </Box>
@@ -778,33 +884,33 @@ export function CommandPalette({
         {'─'.repeat(innerWidth)}
       </Text>
       {visible.length === 0 ? (
-        <Text dimColor>no commands match</Text>
+        <Text color={palette.faint} wrap="truncate">
+          {'  '}no commands match
+        </Text>
       ) : (
         visible.map((command, visibleIndex) => {
           const absolute = start + visibleIndex;
           const isSelected = absolute === selected;
-          const name = command.name.padEnd(13);
-          const line = fit(
-            `${isSelected ? '▸' : ' '} ${name} ${command.description}`,
-            innerWidth,
-          ).padEnd(innerWidth);
+          const name = command.name.padEnd(nameWidth);
+          const description = fit(command.description, descWidth).padEnd(descWidth);
           return (
             <Text
               key={command.name}
-              color={isSelected ? palette.text : palette.muted}
-              bold={isSelected}
-              backgroundColor={isSelected ? palette.surface : undefined}
+              backgroundColor={isSelected ? palette.surfaceRaised : undefined}
               wrap="truncate"
             >
-              {line}
+              <Text bold color={isSelected ? palette.accent : palette.faint}>
+                {isSelected ? '▸ ' : '  '}
+              </Text>
+              <Text bold={isSelected} color={isSelected ? palette.text : palette.cyan}>
+                {name}
+              </Text>
+              <Text color={isSelected ? palette.text : palette.muted}>{` ${description}`}</Text>
             </Text>
           );
         })
       )}
       <Box flexGrow={1} />
-      <Text dimColor wrap="truncate">
-        ↑↓ navigate · enter select · esc close
-      </Text>
     </Box>
   );
 }
