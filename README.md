@@ -175,7 +175,7 @@ Base URLs can be overridden with `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `GOOGL
 
 Memories are typed (`fact`, `preference`, `episode`, `project`, `goal`), tagged, scored and stored in SQLite. Search combines FTS5 keyword ranking with cosine similarity over embeddings when an embedding provider is configured. The most relevant entries are injected into the system prompt for each run; Nero also writes memories automatically after meaningful conversations.
 
-The **user model** is a structured profile (identity, preferences, environment, goals, facts) maintained by the agent, rendered into context, and mirrored to `~/.nero/USER.md`. You can curate it from the CLI, desktop Memory view, or by telling Nero to remember something.
+The **user model** is a structured profile (identity, preferences, environment, goals, facts) maintained by the agent, rendered into context, and mirrored to `~/.nero/USER.md`. The sync is two-way: edits made directly to `USER.md` are imported back into SQLite the next time the model is read, and future Nero updates preserve them. You can also curate it from the CLI, desktop Memory view, or by telling Nero to remember something.
 
 ```bash
 nero memory list --limit 20

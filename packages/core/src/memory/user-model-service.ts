@@ -1,5 +1,10 @@
 import type { ModelNote, UserModel } from '../types.js';
-import { normalizeUserModel, renderUserModelMarkdown, type UserModelStore } from '../storage/user-model.js';
+import {
+  normalizeUserModel,
+  parseUserModelMarkdown,
+  renderUserModelMarkdown,
+  type UserModelStore,
+} from '../storage/user-model.js';
 
 export interface UserExtraction {
   name?: string | null;
@@ -72,21 +77,25 @@ export class UserModelService {
       facts: mergeNotes(current.facts, extraction.facts, LIMITS.facts),
       updatedAt: new Date().toISOString(),
     });
-    this.store.save(next);
-    return next;
+    return this.store.save(next);
   }
 
   rememberFact(text: string): UserModel {
     const current = this.store.get();
     const next = { ...current, facts: mergeNotes(current.facts, [text], LIMITS.facts, 0.95) };
-    this.store.save(next);
-    return next;
+    return this.store.save(next);
   }
 
   save(model: UserModel): UserModel {
-    const normalized = normalizeUserModel(model);
-    this.store.save(normalized);
-    return normalized;
+    return this.store.save(normalizeUserModel(model));
+  }
+
+  /** Import an edited USER.md body and persist it back to SQLite and disk. */
+  saveMarkdown(markdown: string): UserModel {
+    const current = this.store.get();
+    const normalized = markdown.replace(/\r\n?/g, '\n');
+    if (normalized === renderUserModelMarkdown(current)) return current;
+    return this.save(parseUserModelMarkdown(normalized, current));
   }
 
   history(): Array<{ data: UserModel; createdAt: string }> {

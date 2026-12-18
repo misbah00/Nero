@@ -838,6 +838,10 @@ export class NeroEngine {
     return this.userModel.rememberFact(text);
   }
 
+  saveUserModelMarkdown(markdown: string): UserModel {
+    return this.userModel.saveMarkdown(markdown);
+  }
+
   // ── Memory ──────────────────────────────────────────────────────────────
 
   async getMemoryTags(): Promise<string[]> {
