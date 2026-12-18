@@ -290,20 +290,25 @@ export function ChatView(props: {
     <div className="chat">
       {props.messages.length === 0 ? (
         <div className="welcome">
-          <div className="welcome-mark">◆</div>
+          <div className="welcome-mark"><span className="welcome-mark-glyph">◆</span></div>
+          <div className="welcome-eyebrow">Nero workspace · {props.mode === 'plan' ? 'Plan mode' : 'Build mode'}</div>
           <h1>What are we building today?</h1>
           <p className="welcome-sub">
             Nero reads the workspace, remembers across sessions and writes real code.
             {props.mode === 'plan' ? ' Plan mode is read-only until you approve a change.' : ' Build mode has full autonomy.'}
           </p>
           <div className="suggestions">
-            {SUGGESTIONS.map((suggestion) => (
+            {SUGGESTIONS.map((suggestion, index) => (
               <button
                 key={suggestion.title}
                 className="suggestion"
                 onClick={() => props.onSend(suggestion.prompt, [])}
                 disabled={props.busy}
               >
+                <span className="suggestion-top">
+                  <span className="suggestion-index">0{index + 1}</span>
+                  <span className="suggestion-arrow">↗</span>
+                </span>
                 <span className="suggestion-title">{suggestion.title}</span>
                 <span className="suggestion-text">{suggestion.prompt}</span>
               </button>
@@ -363,74 +368,79 @@ export function ChatView(props: {
             ))}
           </div>
         ) : null}
-        <textarea
-          ref={textareaRef}
-          value={input}
-          rows={1}
-          placeholder={props.busy ? 'Nero is working…' : 'Ask Nero… drop files or use the paperclip to attach (type / for commands)'}
-          onChange={(event) => setInput(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowDown' && matches.length > 0) {
-              event.preventDefault();
-              setHighlight((value) => (value + 1) % matches.length);
-              return;
-            }
-            if (event.key === 'ArrowUp' && matches.length > 0) {
-              event.preventDefault();
-              setHighlight((value) => (value - 1 + matches.length) % matches.length);
-              return;
-            }
-            if (event.key === 'Escape' && matches.length > 0) {
-              event.preventDefault();
-              setInput('');
-              return;
-            }
-            if (event.key === 'Tab' && matches.length > 0) {
-              event.preventDefault();
-              applyCommand();
-              return;
-            }
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              if (matches.length > 0 && input.trim() === matches[activeIndex]?.name) {
-                setInput('');
-                props.onCommand(matches[activeIndex]!.name);
+        <div className="composer-shell">
+          <textarea
+            ref={textareaRef}
+            value={input}
+            rows={1}
+            placeholder={props.busy ? 'Nero is working…' : 'Ask Nero… drop files or use the paperclip to attach (type / for commands)'}
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowDown' && matches.length > 0) {
+                event.preventDefault();
+                setHighlight((value) => (value + 1) % matches.length);
                 return;
               }
-              if (matches.length > 0 && !input.includes(' ')) {
+              if (event.key === 'ArrowUp' && matches.length > 0) {
+                event.preventDefault();
+                setHighlight((value) => (value - 1 + matches.length) % matches.length);
+                return;
+              }
+              if (event.key === 'Escape' && matches.length > 0) {
+                event.preventDefault();
+                setInput('');
+                return;
+              }
+              if (event.key === 'Tab' && matches.length > 0) {
+                event.preventDefault();
                 applyCommand();
                 return;
               }
-              submit();
-            }
-          }}
-          disabled={props.busy}
-        />
-        <div className="composer-bar">
-          <div className="composer-meta">
-            <span className={`mode-pill ${props.mode}`}>{props.mode}</span>
-            <button
-              type="button"
-              className="attachment-button"
-              onClick={() => void pickAttachments()}
-              disabled={props.busy}
-              title="Attach images, PDFs or text files"
-            >
-              📎 Attach
-            </button>
-            <span className="hint">
-              {props.busy ? 'esc? use Stop to cancel' : 'enter send · shift+enter newline'}
-            </span>
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                if (matches.length > 0 && input.trim() === matches[activeIndex]?.name) {
+                  setInput('');
+                  props.onCommand(matches[activeIndex]!.name);
+                  return;
+                }
+                if (matches.length > 0 && !input.includes(' ')) {
+                  applyCommand();
+                  return;
+                }
+                submit();
+              }
+            }}
+            disabled={props.busy}
+          />
+          <div className="composer-bar">
+            <div className="composer-meta">
+              <span className={`mode-pill ${props.mode}`}>{props.mode}</span>
+              <button
+                type="button"
+                className="attachment-button"
+                onClick={() => void pickAttachments()}
+                disabled={props.busy}
+                title="Attach images, PDFs or text files"
+              >
+                <svg className="attach-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                </svg>
+                Attach
+              </button>
+              <span className="hint">
+                {props.busy ? 'esc? use Stop to cancel' : 'enter send · shift+enter newline'}
+              </span>
+            </div>
+            {props.busy ? (
+              <button className="button danger" onClick={props.onStop}>
+                ■ Stop
+              </button>
+            ) : (
+              <button className="button primary" onClick={submit} disabled={!input.trim() && attachments.length === 0}>
+                Send <span className="send-key">↵</span>
+              </button>
+            )}
           </div>
-          {props.busy ? (
-            <button className="button danger" onClick={props.onStop}>
-              ■ Stop
-            </button>
-          ) : (
-            <button className="button primary" onClick={submit} disabled={!input.trim() && attachments.length === 0}>
-              Send ↵
-            </button>
-          )}
         </div>
       </div>
     </div>

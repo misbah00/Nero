@@ -544,7 +544,7 @@ export function App(): React.ReactElement {
     const scroller = scrollerRef.current;
     if (!scroller) return;
     scroller.scrollTop = scroller.scrollHeight;
-  }, [messages]);
+  }, [messages, booted, view, currentSession?.id]);
 
   const send = useCallback(
     async (prompt: string, files: PickedAttachment[] = []) => {

@@ -77,7 +77,7 @@ export function Sidebar(props: {
       </div>
 
       <button className="new-chat" onClick={props.onNew}>
-        <span>＋</span> New conversation
+        <span className="new-chat-plus">＋</span> New conversation
       </button>
 
       <nav className="nav">
@@ -94,6 +94,9 @@ export function Sidebar(props: {
         ))}
       </nav>
 
+      <div className="sidebar-section-title">
+        Conversations <span>{props.sessions.length}</span>
+      </div>
       <div className="session-list">
         {props.sessions.length === 0 ? (
           <div className="empty-note">No conversations yet.</div>

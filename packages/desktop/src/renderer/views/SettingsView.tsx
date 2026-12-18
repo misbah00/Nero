@@ -312,12 +312,12 @@ export function SettingsView(props: {
           {(
             [
               { id: 'engine', label: 'Engine & general', glyph: '⚙' },
-              { id: 'search', label: 'Web search', glyph: '🔎' },
-              { id: 'browser', label: 'Browser & vision', glyph: '🌐' },
-              { id: 'approvals', label: 'Approvals', glyph: '🛡' },
+              { id: 'search', label: 'Web search', glyph: '⌕' },
+              { id: 'browser', label: 'Browser & vision', glyph: '◉' },
+              { id: 'approvals', label: 'Approvals', glyph: '✓' },
               { id: 'mcp', label: 'MCP servers', glyph: '⬡' },
-              { id: 'providers', label: 'Providers', glyph: '🖧' },
-              { id: 'paths', label: 'Paths', glyph: '🗂' },
+              { id: 'providers', label: 'Providers', glyph: '▦' },
+              { id: 'paths', label: 'Paths', glyph: '▸' },
             ] as Array<{ id: typeof tab; label: string; glyph: string }>
           ).map((item) => (
             <button
