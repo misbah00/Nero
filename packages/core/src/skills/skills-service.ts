@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import matter from 'gray-matter';
-import type { Skill, SkillSettings } from '../types.js';
+import type { ProfileScope, Skill, SkillSettings } from '../types.js';
+import { normalizeScope } from '../storage/memories.js';
 import type { SkillStore } from '../storage/skills.js';
 import type { Embedder } from '../memory/memory-service.js';
 import { newSkillId } from '../util/ids.js';
@@ -54,7 +55,11 @@ interface CreateSkillInput {
   origin?: string;
   enabled?: boolean;
   overwrite?: boolean;
+  /** Profile scope; defaults to the active profile. */
+  profile?: ProfileScope;
 }
+
+const PROFILE_DIRS = new Set(['dev', 'offensive', 'defensive', 'shared']);
 
 export interface ImportSkillsInput {
   url?: string;
@@ -74,6 +79,8 @@ interface ParsedSkillFile {
 
 export class SkillsService {
   private readonly searchDirs: string[];
+  /** Active profile scope. Reads see this profile plus the shared pool. */
+  private profile: ProfileScope = 'shared';
 
   constructor(
     private readonly store: SkillStore,
@@ -92,6 +99,30 @@ export class SkillsService {
 
   setEmbedder(embedder: Embedder | undefined): void {
     this.embedder = embedder;
+  }
+
+  /** Switch the active profile scope; new skills are filed under it. */
+  setProfile(profile: ProfileScope): void {
+    this.profile = profile;
+  }
+
+  get activeProfile(): ProfileScope {
+    return this.profile;
+  }
+
+  /**
+   * Skills live in `<homeSkillsDir>/<profile>/<slug>/SKILL.md`. Files sitting
+   * directly under the home skills dir predate profiles and count as `shared`.
+   */
+  private profileForPath(file: string): ProfileScope {
+    const relative = path.relative(this.homeSkillsDir, file);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) return 'shared';
+    const first = relative.split(path.sep)[0];
+    return first && PROFILE_DIRS.has(first) ? (first as ProfileScope) : 'shared';
+  }
+
+  private profileDir(profile: ProfileScope): string {
+    return profile === 'shared' ? this.homeSkillsDir : path.join(this.homeSkillsDir, profile);
   }
 
   get enabled(): boolean {
@@ -136,15 +167,17 @@ export class SkillsService {
               data.source === 'auto' || data.source === 'builtin' || data.source === 'imported'
                 ? data.source
                 : 'manual';
-            const existing = this.store.getByName(name);
+            const profile = this.profileForPath(absolute);
+            const existing = this.store.getByName(name, profile);
             const skill = this.store.upsert({
-              id: existing?.id ?? newSkillId(slugify(name)),
+              id: existing?.id ?? newSkillId(profile === 'shared' ? slugify(name) : `${profile}-${slugify(name)}`),
               name,
               description,
               tags,
               content: parsed.content.trim(),
               path: absolute,
               source,
+              profile,
             });
             indexed += 1;
             if (this.embedder) {
@@ -192,16 +225,23 @@ export class SkillsService {
     if (!name) throw new Error('Skill name is required.');
     if (!input.content.trim()) throw new Error('Skill content is required.');
 
-    const existing = this.store.getByName(name);
+    const profile = input.profile ?? this.profile;
+    if (profile !== this.profile && profile !== 'shared') {
+      throw new Error(
+        `Cannot create a skill for the ${profile} profile while the active profile is ${this.profile}. ` +
+          `Switch to the ${profile} profile first (nero config set profile ${profile}).`,
+      );
+    }
+    const existing = this.store.getByName(name, profile);
     if (existing && !input.overwrite && existing.source !== 'auto') {
       throw new Error(`A skill named "${name}" already exists at ${existing.path}.`);
     }
 
     const slug = slugify(name);
-    const directory = path.join(this.homeSkillsDir, slug);
+    const directory = path.join(this.profileDir(profile), slug);
     const filePath = path.join(directory, 'SKILL.md');
     const now = new Date().toISOString();
-    const id = existing?.id ?? newSkillId(slug);
+    const id = existing?.id ?? newSkillId(profile === 'shared' ? slug : `${profile}-${slug}`);
 
     const skill = this.store.upsert({
       id,
@@ -213,6 +253,7 @@ export class SkillsService {
       source: input.source ?? 'manual',
       origin: input.origin,
       enabled: input.enabled ?? true,
+      profile,
     });
 
     await fs.promises.mkdir(directory, { recursive: true });
@@ -244,6 +285,7 @@ export class SkillsService {
       path: skill.path,
       source: skill.source,
       origin: skill.origin,
+      profile: skill.profile,
       enabled,
     });
   }
@@ -364,21 +406,47 @@ export class SkillsService {
     return found;
   }
 
-  list(): Skill[] {
-    return this.store.list();
+  /**
+   * Every skill, annotated with `available`. Skills from another profile are
+   * still listed so the user can see them, but they are marked as only
+   * applying to their own profile.
+   */
+  list(profile?: ProfileScope): Skill[] {
+    const active = profile ?? this.profile;
+    return this.store.listAll().map((skill) => ({
+      ...skill,
+      available: skill.profile === 'shared' || skill.profile === active,
+    }));
   }
 
-  get(idOrName: string): Skill | undefined {
-    return this.store.get(idOrName);
+  /** Skills usable in the active profile (own profile + shared). */
+  listAvailable(profile?: ProfileScope): Skill[] {
+    return this.list(profile).filter((skill) => skill.available);
   }
 
-  async search(query: string, limit = 5): Promise<Skill[]> {
+  get(idOrName: string, profile?: ProfileScope): Skill | undefined {
+    const active = profile ?? this.profile;
+    const skill = this.store.get(idOrName, active);
+    return skill ? { ...skill, available: true } : undefined;
+  }
+
+  /** Look up a skill in any profile, annotated with `available`. */
+  getAny(idOrName: string, profile?: ProfileScope): Skill | undefined {
+    const active = profile ?? this.profile;
+    const skill = this.store.get(idOrName);
+    return skill
+      ? { ...skill, available: skill.profile === 'shared' || skill.profile === active }
+      : undefined;
+  }
+
+  async search(query: string, limit = 5, profile?: ProfileScope): Promise<Skill[]> {
     if (!this.enabled) return [];
+    const scope = profile ?? this.profile;
     const tokens = query
       .toLowerCase()
       .match(/[\p{L}\p{N}_-]{2,}/gu)
       ?.slice(0, 16) ?? [];
-    const skills = this.store.list().filter((skill) => skill.enabled);
+    const skills = this.store.list(scope).filter((skill) => skill.enabled);
     if (skills.length === 0) return [];
 
     const scores = new Map<string, number>();
@@ -406,7 +474,7 @@ export class SkillsService {
       try {
         const [embedding] = await this.embedder([query]);
         if (embedding?.length) {
-          for (const { skill, embedding: candidate } of this.store.withEmbeddings()) {
+          for (const { skill, embedding: candidate } of this.store.withEmbeddings(scope)) {
             let dot = 0;
             let normA = 0;
             let normB = 0;
@@ -439,7 +507,7 @@ export class SkillsService {
 
   async injectForPrompt(query: string, pinnedSkillIds: string[] = [], maxChars = 6000): Promise<string> {
     if (!this.enabled) return '';
-    const enabledSkills = this.store.list().filter((skill) => skill.enabled);
+    const enabledSkills = this.store.list(this.profile).filter((skill) => skill.enabled);
     const byId = new Map(enabledSkills.map((skill) => [skill.id, skill]));
     const pinned = pinnedSkillIds
       .map((id) => byId.get(id))
@@ -469,6 +537,37 @@ export class SkillsService {
       this.store.markUsed(skill.id);
     }
     return lines.join('\n');
+  }
+
+  /** Move a skill into another profile scope, relocating its SKILL.md file. */
+  async setProfileScope(nameOrId: string, profile: ProfileScope): Promise<Skill | undefined> {
+    const skill = this.store.get(nameOrId);
+    if (!skill) return undefined;
+    const target = normalizeScope(profile);
+    if (skill.profile === target) return skill;
+
+    const directory = path.join(this.profileDir(target), slugify(skill.name));
+    const filePath = path.join(directory, 'SKILL.md');
+    const updated = this.store.upsert({
+      id: skill.id,
+      name: skill.name,
+      description: skill.description,
+      tags: skill.tags,
+      content: skill.content,
+      path: filePath,
+      source: skill.source,
+      origin: skill.origin,
+      enabled: skill.enabled,
+      profile: target,
+    });
+
+    try {
+      await fs.promises.mkdir(directory, { recursive: true });
+      await fs.promises.rename(skill.path, filePath);
+    } catch {
+      // The file may already be gone; the DB row is the source of truth.
+    }
+    return updated;
   }
 
   async delete(nameOrId: string): Promise<boolean> {

@@ -30,6 +30,55 @@ describe('config', () => {
     expect(config.browser.viewportWidth).toBe(1280);
     expect(config.vision.enabled).toBe(true);
     expect(config.vision.maxTokens).toBe(1_024);
+    expect(config.offensive.enabled).toBe(false);
+    expect(config.profile).toBe('dev');
+  });
+
+  it('enables the offensive posture from NERO_OFFENSIVE', () => {
+    const home = tempDir();
+    const workspace = joinWorkspace();
+    const loaded = loadConfig({ home, workspace, env: { NERO_OFFENSIVE: '1' } as NodeJS.ProcessEnv });
+    expect(loaded.config.offensive.enabled).toBe(true);
+    expect(loaded.config.profile).toBe('offensive');
+  });
+
+  it('derives the offensive posture from the profile', () => {
+    const home = tempDir();
+    const workspace = joinWorkspace();
+    const loaded = loadConfig({ home, workspace, env: { NERO_PROFILE: 'offensive' } as NodeJS.ProcessEnv });
+    expect(loaded.config.profile).toBe('offensive');
+    expect(loaded.config.offensive.enabled).toBe(true);
+
+    const dev = loadConfig({ home, workspace, env: { NERO_PROFILE: 'dev' } as NodeJS.ProcessEnv });
+    expect(dev.config.profile).toBe('dev');
+    expect(dev.config.offensive.enabled).toBe(false);
+
+    const defensive = loadConfig({ home, workspace, env: { NERO_PROFILE: 'defensive' } as NodeJS.ProcessEnv });
+    expect(defensive.config.profile).toBe('defensive');
+    expect(defensive.config.offensive.enabled).toBe(false);
+  });
+
+  it('keeps legacy configs that only set offensive.enabled on the offensive profile', () => {
+    const home = tempDir();
+    const workspace = joinWorkspace();
+    const loaded = loadConfig({ home, workspace, env: {} });
+    writeFileSync(loaded.paths.configFile, JSON.stringify({ version: 1, offensive: { enabled: true } }));
+    const reloaded = loadConfig({ home, workspace, env: {} });
+    expect(reloaded.config.profile).toBe('offensive');
+    expect(reloaded.config.offensive.enabled).toBe(true);
+  });
+
+  it('lets the profile win over a stale offensive.enabled in the file', () => {
+    const home = tempDir();
+    const workspace = joinWorkspace();
+    const loaded = loadConfig({ home, workspace, env: {} });
+    writeFileSync(
+      loaded.paths.configFile,
+      JSON.stringify({ version: 1, profile: 'dev', offensive: { enabled: true } }),
+    );
+    const reloaded = loadConfig({ home, workspace, env: {} });
+    expect(reloaded.config.profile).toBe('dev');
+    expect(reloaded.config.offensive.enabled).toBe(false);
   });
 
   it('merges env overrides and creates the default config file', () => {

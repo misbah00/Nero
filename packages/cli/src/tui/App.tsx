@@ -183,9 +183,12 @@ const TranscriptView = React.memo(function TranscriptView({
 const COMMANDS: Array<{ name: string; description: string }> = [
   { name: '/help', description: 'show commands and keybindings' },
   { name: '/mode', description: 'switch build / plan mode' },
+  { name: '/offensive', description: 'toggle offensive posture (skip all approval gates)' },
+  { name: '/profile', description: 'show or switch profile: dev | offensive | defensive' },
   { name: '/model', description: 'show or switch provider/model' },
   { name: '/new', description: 'start a fresh session' },
   { name: '/sessions', description: 'browse recent sessions' },
+  { name: '/copy', description: 'copy the latest response (or /copy 2)' },
   { name: '/search', description: 'search sessions and messages' },
   { name: '/undo', description: 'restore files changed by the last run' },
   { name: '/attach', description: 'attach a file to the next message' },
@@ -811,6 +814,48 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
         changeMode(requested);
         return;
       }
+      case '/offensive': {
+        const current = engine.config.offensive.enabled;
+        const requested = rest.toLowerCase();
+        const next = requested === 'on' || requested === 'true' || requested === '1'
+          ? true
+          : requested === 'off' || requested === 'false' || requested === '0'
+            ? false
+            : !current;
+        engine.updateGeneralSettings({ offensiveEnabled: next });
+        addItem({
+          type: 'notice',
+          text: next
+            ? 'Offensive posture ON — every approval gate is skipped in build mode (destructive pentest).'
+            : 'Offensive posture OFF — high-risk commands ask for approval again.',
+        });
+        return;
+      }
+      case '/profile': {
+        const requested = rest.toLowerCase();
+        if (!requested) {
+          addItem({
+            type: 'notice',
+            text: `Current profile: ${engine.config.profile}. Use /profile dev, /profile offensive or /profile defensive.`,
+          });
+          return;
+        }
+        if (requested !== 'dev' && requested !== 'offensive' && requested !== 'defensive') {
+          addItem({ type: 'error', text: 'Profile must be "dev", "offensive" or "defensive".' });
+          return;
+        }
+        engine.updateGeneralSettings({ profile: requested });
+        addItem({
+          type: 'notice',
+          text:
+            requested === 'offensive'
+              ? 'Profile: offensive — NERO.md is loaded and every approval gate is skipped.'
+              : requested === 'defensive'
+                ? 'Profile: defensive — NERO-DEFENSIVE.md is loaded and approval gates stay on.'
+                : 'Profile: dev — AGENTS.md is loaded and high-risk commands ask for approval.',
+        });
+        return;
+      }
       case '/model': {
         if (!rest) {
           const providers = engine.listProviders();
@@ -957,8 +1002,8 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
           addItem({
             type: 'notice',
             text: [
-              `${engine.memory.count()} memories stored in ${engine.paths.databaseFile}`,
-              ...entries.map((entry) => `  [${entry.kind}] ${entry.content}`),
+              `${engine.memory.count()} memories in the ${engine.config.profile} profile (plus shared) · ${engine.paths.databaseFile}`,
+              ...entries.map((entry) => `  [${entry.kind}] ${entry.content}${entry.profile === 'shared' ? ' (shared)' : ''}`),
               '',
               'Search with /memory <query>. The user model lives in USER.md.',
             ].join('\n'),
@@ -987,10 +1032,10 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
               skills.length === 0
                 ? 'No skills yet. Nero can create them automatically after complex tasks.'
                 : [
-                    'Skills:',
+                    `Skills (active profile: ${engine.config.profile}):`,
                     ...skills.map(
                       (skill) =>
-                        `  ${pinned.has(skill.id) ? '◉' : '·'} ${skill.name}${skill.enabled ? '' : ' [disabled]'} — ${skill.description}`,
+                        `  ${pinned.has(skill.id) ? '◉' : '·'} ${skill.name}${skill.enabled ? '' : ' [disabled]'}${skill.profile === 'shared' ? ' (shared)' : ''}${skill.available ? '' : ` — only applies in the ${skill.profile} profile`} — ${skill.description}`,
                     ),
                     '',
                     'View one with /skill <name>. Pin with /pin <name>, remove with /unpin <name>.',
@@ -1000,14 +1045,17 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
         return;
       }
       case '/skill': {
-        const skill = rest ? engine.getSkill(rest) : undefined;
+        const skill = rest ? engine.getSkillAny(rest) : undefined;
         if (!skill) {
           addItem({ type: 'error', text: rest ? `Skill not found: ${rest}` : 'Usage: /skill <name>' });
           return;
         }
+        const note = skill.available
+          ? ''
+          : `\n\n_Only applies in the ${skill.profile} profile (active: ${engine.config.profile})._`;
         addItem({
           type: 'assistant',
-          text: `### ${skill.name}\n\n${skill.description}\n\n${skill.content}\n\n_${skill.path}_`,
+          text: `### ${skill.name}\n\n${skill.description}\n\n${skill.content}\n\n_${skill.path}_${note}`,
         });
         return;
       }
@@ -1292,7 +1340,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
         addItem({
           type: 'notice',
           text: [
-            `Nero v${status.version} · ${status.model} · ${status.mode} mode`,
+            `Nero v${status.version} · ${status.model} · ${status.mode} mode · ${engine.config.profile} profile${engine.config.offensive.enabled ? ' · offensive' : ''}`,
             `Home: ${status.home}`,
             `Workspace: ${status.workspace}`,
             `Sessions: ${status.sessions} · memories: ${status.memories} · skills: ${status.skills} · schedules: ${status.schedules}`,

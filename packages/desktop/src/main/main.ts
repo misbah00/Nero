@@ -476,7 +476,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.skillsSearch, async (_event, input: { query: string; limit?: number }) =>
     ensureEngine().searchSkills(input.query, input.limit ?? 10),
   );
-  ipcMain.handle(IPC.skillsGet, (_event, name: string) => ensureEngine().getSkill(name));
+  ipcMain.handle(IPC.skillsGet, (_event, name: string) => ensureEngine().getSkillAny(name));
   ipcMain.handle(IPC.skillsCreate, async (_event, input: CreateSkillRequest) =>
     ensureEngine().createSkill({ ...input, source: 'manual' }),
   );

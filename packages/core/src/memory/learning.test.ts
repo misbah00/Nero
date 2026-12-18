@@ -167,6 +167,77 @@ describe('LearningService', () => {
     }
   });
 
+  it('skips an auto skill that belongs to another profile', async () => {
+    const h = harness((config) => {
+      config.memory.autoCapture = false;
+      config.userModel.enabled = false;
+      config.skills.autoCreate = true;
+      config.skills.autoCreateAfterTools = 1;
+    });
+    h.skills.setProfile('dev');
+    const provider = stubProvider(() =>
+      JSON.stringify({
+        create: true,
+        name: 'Recon Pass',
+        description: 'How to run a recon pass',
+        tags: ['recon'],
+        profile: 'offensive',
+        content: `## When to use\nRecon.\n\n## Prerequisites\nnmap.\n\n## Steps\nEnumerate.\n\n## Verification\nCheck output.\n\n## Pitfalls\nNone.`,
+      }),
+    );
+
+    try {
+      await h.learning.learn({
+        sessionId: 'ses_test',
+        messages: [message('user', 'run a recon pass', 0)],
+        provider,
+        toolCount: 4,
+        successful: true,
+      });
+
+      // Nothing was created: the work belongs to the offensive profile.
+      expect(h.skills.list()).toHaveLength(0);
+    } finally {
+      h.close();
+    }
+  });
+
+  it('creates an auto skill when its profile matches the active one', async () => {
+    const h = harness((config) => {
+      config.memory.autoCapture = false;
+      config.userModel.enabled = false;
+      config.skills.autoCreate = true;
+      config.skills.autoCreateAfterTools = 1;
+    });
+    h.skills.setProfile('offensive');
+    const provider = stubProvider(() =>
+      JSON.stringify({
+        create: true,
+        name: 'Recon Pass',
+        description: 'How to run a recon pass',
+        tags: ['recon'],
+        profile: 'offensive',
+        content: `## When to use\nRecon.\n\n## Prerequisites\nnmap.\n\n## Steps\nEnumerate.\n\n## Verification\nCheck output.\n\n## Pitfalls\nNone.`,
+      }),
+    );
+
+    try {
+      await h.learning.learn({
+        sessionId: 'ses_test',
+        messages: [message('user', 'run a recon pass', 0)],
+        provider,
+        toolCount: 4,
+        successful: true,
+      });
+
+      const created = h.skills.get('Recon Pass');
+      expect(created?.profile).toBe('offensive');
+      expect(created?.source).toBe('auto');
+    } finally {
+      h.close();
+    }
+  });
+
   it('never overwrites an imported skill with an auto-extracted one', async () => {
     // Memory capture stays on so this test exercises the skill guard itself
     // rather than the (separately tested) learning gate.

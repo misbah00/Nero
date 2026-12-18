@@ -90,6 +90,12 @@ export const createSkillTool: Tool = {
         },
         content: { type: 'string', description: 'The full Markdown skill guide.' },
         tags: { type: 'array', items: { type: 'string' }, description: 'Searchable tags.' },
+        profile: {
+          type: 'string',
+          enum: ['dev', 'offensive', 'defensive'],
+          description:
+            'Profile this skill belongs to. Must match the active profile; omit to use the active one.',
+        },
       },
       ['name', 'description', 'content'],
     ),
@@ -100,6 +106,15 @@ export const createSkillTool: Tool = {
     const description = requiredString(input, 'description', 500);
     const content = requiredString(input, 'content', 30_000);
     const tags = optionalStringArray(input, 'tags') ?? [];
+    const requested = optionalString(input, 'profile');
+    const active = context.skills.activeProfile;
+
+    if (requested && requested !== active) {
+      throw new ToolError(
+        `Cannot create a skill for the ${requested} profile while the active profile is ${active}. ` +
+          `Switch to the ${requested} profile first (nero config set profile ${requested}), then create it.`,
+      );
+    }
 
     await requireApproval(context, {
       action: 'skill',
@@ -109,8 +124,16 @@ export const createSkillTool: Tool = {
       risk: 'low',
     });
 
-    const skill = await context.skills.create({ name, description, content, tags, source: 'manual', overwrite: true });
-    return `Skill saved: ${skill.name} → ${skill.path}`;
+    const skill = await context.skills.create({
+      name,
+      description,
+      content,
+      tags,
+      source: 'manual',
+      overwrite: true,
+      profile: active,
+    });
+    return `Skill saved: ${skill.name} → ${skill.path} (profile: ${skill.profile})`;
   },
 };
 
@@ -127,9 +150,12 @@ export const readSkillTool: Tool = {
   async execute(args, context) {
     const input = recordArgs(args);
     const name = requiredString(input, 'name');
-    const skill = context.skills.get(name);
+    const skill = context.skills.getAny(name);
     if (!skill) throw new ToolError(`Skill not found: ${name}`);
-    return `# ${skill.name}\n${skill.description}\nTags: ${skill.tags.join(', ') || '(none)'}\nFile: ${skill.path}\n\n${skill.content}`;
+    const note = skill.available
+      ? ''
+      : `\nNote: this skill only applies in the ${skill.profile} profile (active: ${context.skills.activeProfile}).`;
+    return `# ${skill.name}\n${skill.description}\nTags: ${skill.tags.join(', ') || '(none)'}\nProfile: ${skill.profile}\nFile: ${skill.path}${note}\n\n${skill.content}`;
   },
 };
 
@@ -143,8 +169,14 @@ export const listSkillsTool: Tool = {
   async execute(_args, context) {
     const skills = context.skills.list();
     if (skills.length === 0) return 'No skills saved yet.';
+    const active = context.skills.activeProfile;
     return skills
-      .map((skill) => `- ${skill.name} (${skill.id}): ${skill.description}`)
+      .map((skill) => {
+        const note = skill.available
+          ? ''
+          : ` — only applies in the ${skill.profile} profile (active: ${active})`;
+        return `- ${skill.name} (${skill.id}): ${skill.description}${note}`;
+      })
       .join('\n');
   },
 };

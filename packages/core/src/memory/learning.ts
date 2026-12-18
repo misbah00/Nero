@@ -35,8 +35,11 @@ interface SkillExtraction {
   description?: string;
   tags?: string[];
   content?: string;
+  profile?: string;
   reason?: string;
 }
+
+const SKILL_PROFILES = new Set(['dev', 'offensive', 'defensive']);
 
 const VALID_KINDS = new Set(['fact', 'preference', 'episode', 'project', 'goal']);
 
@@ -167,7 +170,7 @@ export class LearningService {
         if (content.length < 8) continue;
         const kind = VALID_KINDS.has(raw.kind ?? '') ? (raw.kind as ExtractedMemory['kind']) : 'fact';
         const normalized = normalizeMemoryText(content);
-        const existing = this.deps.memory.store.searchKeyword(content, 5);
+        const existing = this.deps.memory.store.searchKeyword(content, 5, this.deps.memory.activeProfile);
         if (existing.some((entry) => normalizeMemoryText(entry.content) === normalized)) continue;
         try {
           await this.deps.memory.remember({
@@ -203,12 +206,13 @@ export class LearningService {
     const transcript = formatTranscript(input.messages, { includeTools: true });
     if (!transcript.trim()) return;
 
+    const activeProfile = this.deps.skills.activeProfile;
     const response = await completeText(input.provider, {
       system: SKILL_EXTRACTION_SYSTEM,
       messages: [
         {
           role: 'user',
-          content: `Task transcript (${input.toolCount} tool calls):\n\n${transcript}`,
+          content: `Active profile: ${activeProfile}\nTask transcript (${input.toolCount} tool calls):\n\n${transcript}`,
         },
       ],
       maxTokens: 3000,
@@ -225,6 +229,17 @@ export class LearningService {
     const description = typeof parsed.description === 'string' ? parsed.description.trim() : '';
     const content = typeof parsed.content === 'string' ? parsed.content.trim() : '';
     if (!name || !description || content.length < 80) return;
+
+    // A skill is only auto-created for the profile that is currently active.
+    // Work that belongs to another profile is skipped instead of being filed
+    // under the wrong scope.
+    const skillProfile = typeof parsed.profile === 'string' ? parsed.profile.trim().toLowerCase() : '';
+    if (SKILL_PROFILES.has(skillProfile) && skillProfile !== activeProfile) {
+      this.deps.logger.info(
+        `Skipping auto skill "${name}": it belongs to the ${skillProfile} profile, but the active profile is ${activeProfile}.`,
+      );
+      return;
+    }
 
     const existing = this.deps.skills.get(name);
     if (existing && existing.source !== 'auto') {

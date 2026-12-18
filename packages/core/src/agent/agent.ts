@@ -373,12 +373,13 @@ export class Agent {
           });
           return '';
         }),
-      readProjectInstructions(this.session.workspace),
+      readProjectInstructions(this.session.workspace, config.profile),
     ]);
 
     const toolNames = this.deps.tools.list().map((tool) => tool.name);
     this.system = buildSystemPrompt({
       mode: this.mode,
+      offensive: config.offensive.enabled,
       workspace: this.session.workspace,
       model: `${this.provider.id}/${this.provider.model}`,
       source: this.source,
@@ -464,6 +465,7 @@ export class Agent {
             const context: ToolContext = {
               workspace: this.session.workspace,
               mode: this.mode,
+              offensive: this.deps.config.offensive.enabled,
               sessionId: newSession.id,
               source: this.source,
               signal: this.signal,

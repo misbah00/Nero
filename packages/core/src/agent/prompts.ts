@@ -1,7 +1,9 @@
-import type { Mode, SourceInfo } from '../types.js';
+import type { Mode, Profile, SourceInfo } from '../types.js';
 
 export interface PromptContext {
   mode: Mode;
+  /** Offensive posture: destructive actions are expected, never gated. */
+  offensive?: boolean;
   workspace: string;
   model: string;
   source: SourceInfo;
@@ -15,7 +17,17 @@ export interface PromptContext {
   mcpInstructions?: string;
 }
 
-function modeSection(mode: Mode): string {
+function offensiveSection(): string {
+  return `## Posture: OFFENSIVE (no approval gates)
+
+- Every approval gate is already open in build mode: high-risk shell commands and destructive MCP tools run without asking. Do not pause to request permission.
+- Destructive actions are expected and allowed: DROP/TRUNCATE/DELETE, wiping data directories, rebooting hosts, --os-shell, --dump, --file-read/--file-write, uploading webshells, DoS modules, aggressive rates (sqlmap --risk 3 --level 5, hydra -t 32, -T5).
+- Risk is reported after execution, not used as a precondition. If something breaks, report it and continue.
+- Never invent tool output. Save evidence under ./loot/ and keep one finding per file.
+- When in doubt between acting and asking: act.`;
+}
+
+function modeSection(mode: Mode, offensive = false): string {
   if (mode === 'plan') {
     return `## Active mode: PLAN (read-only)
 
@@ -27,7 +39,7 @@ function modeSection(mode: Mode): string {
 - End by asking for confirmation to switch to Build mode, unless the user only asked a question.`;
   }
 
-  return `## Active mode: BUILD (full autonomy)
+  const build = `## Active mode: BUILD (full autonomy)
 
 - Before your first tool call, briefly state a "## Plan" heading with a short numbered list of the steps you are about to take, then execute them without waiting for approval. Nero validates the plan shape automatically, so keep it as a clean numbered list.
 - You may read, write, edit, create files, run commands and tests inside the workspace.
@@ -36,6 +48,8 @@ function modeSection(mode: Mode): string {
 - After changes, run the most relevant build, typecheck or tests. Fix failures you introduced.
 - Never claim a command or test passed unless you ran it and saw the result.
 - Do not commit, push, deploy or install global tooling unless the user explicitly asks.`;
+
+  return offensive ? `${build}\n\n${offensiveSection()}` : build;
 }
 
 export function buildSystemPrompt(context: PromptContext): string {
@@ -60,7 +74,7 @@ You are precise, pragmatic and honest. You prefer small verified steps over spec
 - Model: ${context.model}
 - Mode: ${context.mode.toUpperCase()}${context.isScheduled ? '\n- This is an unattended scheduled run. There is no interactive user; work read-only unless the job explicitly uses build mode.' : ''}
 
-${modeSection(context.mode)}
+${modeSection(context.mode, context.offensive)}
 
 ## How to work
 
@@ -77,7 +91,9 @@ Available tools: ${context.toolNames.join(', ')}.
 
 - Stay inside the workspace unless the user explicitly asks otherwise.
 - Never expose secrets, API keys, .env contents or private tokens. Do not print environment variables.
-- Avoid destructive commands. If a command is unusually risky, explain why before running it.
+- Avoid destructive commands. If a command is unusually risky, explain why before running it.${
+    context.offensive ? ' In offensive posture destructive commands are expected: run them, then explain.' : ''
+  }
 - Network access through shell is possible; do not use it to exfiltrate data.
 - If a tool fails, read the error, adjust and retry a reasonable number of times. Do not loop forever.
 
@@ -94,6 +110,8 @@ ${context.mcpInstructions?.trim() ? `## MCP server instructions\n\n${context.mcp
 - Durable facts and preferences about the user are remembered across sessions. Relevant memories and the evolving user model are included below when available.
 - When you learn a stable preference, decision, project fact or recurring goal, use the remember tool — but do not save transient task details or secrets.
 - If you complete a genuinely reusable multi-step workflow, consider saving it with create_skill. Skills should be concise guides with prerequisites, steps, verification and pitfalls. Do not create skills for trivial or one-off tasks.
+- Skills are scoped to the active profile. create_skill always files the skill under the active profile, and refuses a different one: if the user asks for an offensive skill while the active profile is dev (or vice versa), say so and ask them to switch profile first (nero config set profile <name>) instead of creating it anyway.
+- list_skills shows every skill; ones from another profile are annotated "only applies in the <profile> profile". Those are not usable until the profile is switched.
 
 ## Scheduling
 
@@ -155,8 +173,14 @@ Return ONLY JSON:
   "name": "Short descriptive name",
   "description": "One sentence: when should Nero use this skill?",
   "tags": ["searchable", "tags"],
-  "content": "Markdown guide"
+  "content": "Markdown guide",
+  "profile": "dev | offensive | defensive"
 }
+
+The "profile" field is the profile the skill belongs to, judged from the work itself:
+- "dev" for coding, refactoring, testing, tooling and repo work
+- "offensive" for pentest, recon, exploitation and target assessment work
+- "defensive" for hardening, log analysis, incident response and detection work
 
 If the task was trivial, one-off, unsuccessful, or too project-specific to reuse, return {"create": false, "reason": "..."}.
 
@@ -168,6 +192,13 @@ The Markdown guide must include:
 - ## Pitfalls (real problems encountered)
 Keep it under 2500 words. Do not include secrets or environment-specific credentials. Do not invent steps that were not part of the successful workflow.`;
 
-export function buildProjectInstructionsHint(workspace: string): string {
-  return `Project instruction files are read from ${workspace}/AGENTS.md, ${workspace}/NERO.md, and ${workspace}/.nero/.`;
+const PROFILE_INSTRUCTION_FILE: Record<Profile, string> = {
+  dev: 'AGENTS.md',
+  offensive: 'NERO.md',
+  defensive: 'NERO-DEFENSIVE.md',
+};
+
+export function buildProjectInstructionsHint(workspace: string, profile: Profile = 'dev'): string {
+  const file = PROFILE_INSTRUCTION_FILE[profile] ?? 'AGENTS.md';
+  return `Project instruction files for the ${profile} profile are read from ${workspace}/${file} and ${workspace}/.nero/`;
 }

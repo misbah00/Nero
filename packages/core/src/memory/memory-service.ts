@@ -1,4 +1,4 @@
-import type { MemoryEntry, MemoryKind, MemorySettings } from '../types.js';
+import type { MemoryEntry, MemoryKind, MemorySettings, ProfileScope } from '../types.js';
 import type { MemoryStore } from '../storage/memories.js';
 import type { Logger } from '../util/logger.js';
 
@@ -27,10 +27,14 @@ export interface RememberInput {
   sourceSession?: string;
   importance?: number;
   embed?: boolean;
+  /** Profile scope; defaults to the active profile. */
+  profile?: ProfileScope;
 }
 
 export class MemoryService {
   private embedder?: Embedder;
+  /** Active profile scope. Reads see this profile plus the shared pool. */
+  private profile: ProfileScope = 'shared';
 
   constructor(
     readonly store: MemoryStore,
@@ -45,6 +49,15 @@ export class MemoryService {
     this.embedder = embedder;
   }
 
+  /** Switch the active profile scope; new memories are stamped with it. */
+  setProfile(profile: ProfileScope): void {
+    this.profile = profile;
+  }
+
+  get activeProfile(): ProfileScope {
+    return this.profile;
+  }
+
   get enabled(): boolean {
     return this.settings.enabled;
   }
@@ -57,6 +70,7 @@ export class MemoryService {
       kind: input.kind ?? 'fact',
       tags: input.tags,
       sourceSession: input.sourceSession,
+      profile: input.profile ?? this.profile,
       importance: input.importance ?? (input.kind === 'preference' ? 0.75 : 0.55),
     });
 
@@ -73,12 +87,17 @@ export class MemoryService {
     return entry;
   }
 
-  async search(query: string, limit = this.settings.maxInjected): Promise<MemoryEntry[]> {
+  async search(
+    query: string,
+    limit = this.settings.maxInjected,
+    profile?: ProfileScope,
+  ): Promise<MemoryEntry[]> {
     if (!this.settings.enabled) return [];
     const cleanQuery = query.trim();
     if (!cleanQuery) return [];
+    const scope = profile ?? this.profile;
 
-    const keyword = this.store.searchKeyword(cleanQuery, Math.max(limit * 4, 12));
+    const keyword = this.store.searchKeyword(cleanQuery, Math.max(limit * 4, 12), scope);
     const scores = new Map<string, number>();
     const entries = new Map<string, MemoryEntry>();
 
@@ -94,7 +113,7 @@ export class MemoryService {
         const [queryEmbedding] = await this.embedder([cleanQuery]);
         if (queryEmbedding?.length) {
           const semantic = this.store
-            .withEmbeddings(2000)
+            .withEmbeddings(2000, scope)
             .map(({ entry, embedding }) => ({
               entry,
               similarity: cosineSimilarity(queryEmbedding, embedding),
@@ -126,12 +145,12 @@ export class MemoryService {
     return ranked;
   }
 
-  list(options: { kind?: MemoryKind; limit?: number } = {}): MemoryEntry[] {
-    return this.store.list(options);
+  list(options: { kind?: MemoryKind; limit?: number; profile?: ProfileScope } = {}): MemoryEntry[] {
+    return this.store.list({ ...options, profile: options.profile ?? this.profile });
   }
 
-  count(): number {
-    return this.store.count();
+  count(profile?: ProfileScope): number {
+    return this.store.count(profile ?? this.profile);
   }
 
   async update(id: string, patch: { content?: string; tags?: string[] }): Promise<MemoryEntry> {
@@ -151,7 +170,12 @@ export class MemoryService {
   }
 
   async getTags(): Promise<string[]> {
-    return this.store.getTags();
+    return this.store.getTags(this.profile);
+  }
+
+  /** Move a memory into another profile scope (or back to `shared`). */
+  setProfileScope(id: string, profile: ProfileScope): MemoryEntry | undefined {
+    return this.store.setProfile(id, profile);
   }
 
   delete(id: string): boolean {

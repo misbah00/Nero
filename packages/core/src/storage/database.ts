@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS memories (
   content TEXT NOT NULL,
   tags TEXT NOT NULL DEFAULT '[]',
   source_session TEXT,
+  profile TEXT NOT NULL DEFAULT 'shared',
   importance REAL NOT NULL DEFAULT 0.5,
   embedding TEXT,
   created_at TEXT NOT NULL,
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS skills (
   source TEXT NOT NULL DEFAULT 'manual',
   enabled INTEGER NOT NULL DEFAULT 1,
   origin TEXT,
+  profile TEXT NOT NULL DEFAULT 'shared',
   embedding TEXT,
   uses INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -169,6 +171,8 @@ export class NeroDatabase {
     addColumn('messages', 'attachments', 'TEXT');
     addColumn('skills', 'enabled', 'INTEGER NOT NULL DEFAULT 1');
     addColumn('skills', 'origin', 'TEXT');
+    addColumn('memories', 'profile', `TEXT NOT NULL DEFAULT 'shared'`);
+    addColumn('skills', 'profile', `TEXT NOT NULL DEFAULT 'shared'`);
     addColumn('checkpoints', 'workspace', `TEXT NOT NULL DEFAULT ''`);
   }
 

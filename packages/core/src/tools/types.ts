@@ -27,6 +27,8 @@ export interface ScheduleToolApi {
 export interface ToolContext {
   workspace: string;
   mode: Mode;
+  /** Offensive posture: skip every approval gate in build mode. */
+  offensive?: boolean;
   sessionId: string;
   source: SourceInfo;
   signal: AbortSignal;
@@ -61,7 +63,7 @@ export async function requireApproval(
   context: ToolContext,
   request: Omit<ApprovalRequest, 'id'>,
 ): Promise<void> {
-  if (context.mode === 'build' && process.env.NERO_OFFENSIVE === '1') return;
+  if (context.mode === 'build' && context.offensive) return;
 
   if (context.mode === 'build') {
     if (request.action === 'command' && request.risk === 'high') {

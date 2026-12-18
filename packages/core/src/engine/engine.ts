@@ -22,6 +22,7 @@ import type {
   Mode,
   ModelSelection,
   NeroConfig,
+  ProfileScope,
   Schedule,
   SearchSettings,
   SearchStatus,
@@ -258,6 +259,10 @@ export class NeroEngine {
       loaded.paths.workspace,
       logger,
     );
+    // Memory and skills are scoped per profile: each profile sees its own
+    // entries plus the shared pool.
+    memory.setProfile(loaded.config.profile);
+    skills.setProfile(loaded.config.profile);
     const tools = new ToolRegistry();
     const approvalRules = new ApprovalRuleStore(db);
     const checkpoints = new CheckpointService(
@@ -416,6 +421,18 @@ export class NeroEngine {
     this.config.memory.autoCapture = patch.autoCaptureMemory ?? this.config.memory.autoCapture;
     this.config.skills.enabled = patch.skillsEnabled ?? this.config.skills.enabled;
     this.config.skills.autoCreate = patch.skillsAutoCreate ?? this.config.skills.autoCreate;
+    if (patch.profile !== undefined) {
+      this.config.profile = patch.profile;
+      this.config.offensive.enabled = patch.profile === 'offensive';
+      this.memory.setProfile(patch.profile);
+      this.skills.setProfile(patch.profile);
+    }
+    if (patch.offensiveEnabled !== undefined) {
+      this.config.offensive.enabled = patch.offensiveEnabled;
+      this.config.profile = patch.offensiveEnabled ? 'offensive' : 'dev';
+      this.memory.setProfile(this.config.profile);
+      this.skills.setProfile(this.config.profile);
+    }
     if (patch.skillsMaxInjected !== undefined) {
       this.config.skills.maxInjected = Math.min(Math.max(Math.round(patch.skillsMaxInjected), 0), 20);
     }
@@ -426,6 +443,10 @@ export class NeroEngine {
     if (patch.maxSteps !== undefined) persisted.maxSteps = this.config.maxSteps;
     if (patch.showReasoning !== undefined) persisted.ui = { showReasoning: this.config.ui.showReasoning };
     if (patch.autoCaptureMemory !== undefined) persisted.memory = { autoCapture: this.config.memory.autoCapture };
+    if (patch.offensiveEnabled !== undefined || patch.profile !== undefined) {
+      persisted.offensive = { enabled: this.config.offensive.enabled };
+      persisted.profile = this.config.profile;
+    }
     if (
       patch.skillsEnabled !== undefined ||
       patch.skillsAutoCreate !== undefined ||
@@ -785,16 +806,24 @@ export class NeroEngine {
 
   // ── Memory ──────────────────────────────────────────────────────────────
 
-  async searchMemory(query: string, limit = 8): Promise<MemoryEntry[]> {
-    return this.memory.search(query, limit);
+  async searchMemory(query: string, limit = 8, profile?: ProfileScope): Promise<MemoryEntry[]> {
+    return this.memory.search(query, limit, profile);
   }
 
-  async remember(content: string, options: { kind?: MemoryKind; tags?: string[]; sourceSession?: string } = {}): Promise<MemoryEntry> {
+  async remember(
+    content: string,
+    options: { kind?: MemoryKind; tags?: string[]; sourceSession?: string; profile?: ProfileScope } = {},
+  ): Promise<MemoryEntry> {
     return this.memory.remember({ content, ...options });
   }
 
-  listMemories(options: { kind?: MemoryKind; limit?: number } = {}): MemoryEntry[] {
+  listMemories(options: { kind?: MemoryKind; limit?: number; profile?: ProfileScope } = {}): MemoryEntry[] {
     return this.memory.list(options);
+  }
+
+  /** Move a memory into another profile scope (or back to `shared`). */
+  setMemoryProfile(id: string, profile: ProfileScope): MemoryEntry | undefined {
+    return this.memory.setProfileScope(id, profile);
   }
 
   deleteMemory(id: string): boolean {
@@ -823,16 +852,26 @@ export class NeroEngine {
     return this.skills.refresh();
   }
 
-  listSkills(): Skill[] {
-    return this.skills.list();
+  listSkills(profile?: ProfileScope): Skill[] {
+    return this.skills.list(profile);
   }
 
-  async searchSkills(query: string, limit = 5): Promise<Skill[]> {
-    return this.skills.search(query, limit);
+  async searchSkills(query: string, limit = 5, profile?: ProfileScope): Promise<Skill[]> {
+    return this.skills.search(query, limit, profile);
   }
 
-  getSkill(nameOrId: string): Skill | undefined {
-    return this.skills.get(nameOrId);
+  getSkill(nameOrId: string, profile?: ProfileScope): Skill | undefined {
+    return this.skills.get(nameOrId, profile);
+  }
+
+  /** Look up a skill in any profile; `available` tells whether it applies here. */
+  getSkillAny(nameOrId: string, profile?: ProfileScope): Skill | undefined {
+    return this.skills.getAny(nameOrId, profile);
+  }
+
+  /** Move a skill into another profile scope (or back to `shared`). */
+  async setSkillProfile(nameOrId: string, profile: ProfileScope): Promise<Skill | undefined> {
+    return this.skills.setProfileScope(nameOrId, profile);
   }
 
   async createSkill(input: {
@@ -841,6 +880,7 @@ export class NeroEngine {
     content: string;
     tags?: string[];
     source?: Skill['source'];
+    profile?: ProfileScope;
   }): Promise<Skill> {
     return this.skills.create(input);
   }

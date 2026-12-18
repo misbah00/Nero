@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import type { Command } from 'commander';
 import pc from 'picocolors';
+import type { ProfileScope } from '@nero/core';
 import { formatDate, printSkill } from '../format.js';
 import { readStdin, withEngine } from './context.js';
 
@@ -10,6 +11,17 @@ interface SkillCreateOptions {
   tags?: string;
   file?: string;
   source?: string;
+  profile?: string;
+}
+
+const SCOPES: ProfileScope[] = ['dev', 'offensive', 'defensive', 'shared'];
+
+function parseScope(raw: string | undefined): ProfileScope | undefined {
+  if (!raw) return undefined;
+  if (!SCOPES.includes(raw as ProfileScope)) {
+    throw new Error(`Profile scope must be one of: ${SCOPES.join(', ')}.`);
+  }
+  return raw as ProfileScope;
 }
 
 export function registerSkills(program: Command): void {
@@ -19,10 +31,14 @@ export function registerSkills(program: Command): void {
     .command('list', { isDefault: true })
     .description('List installed skills')
     .option('-q, --query <text>', 'filter by name or description')
+    .option('--profile <scope>', 'filter by dev | offensive | defensive | shared')
     .option('--json', 'output JSON')
-    .action(async (options: { query?: string; json?: boolean }) => {
+    .action(async (options: { query?: string; profile?: string; json?: boolean }) => {
       await withEngine(program, async (engine) => {
-        const all = options.query ? await engine.searchSkills(options.query, 50) : engine.listSkills();
+        const scope = parseScope(options.profile);
+        const all = options.query
+          ? await engine.searchSkills(options.query, 50, scope)
+          : engine.listSkills(scope);
         if (options.json) {
           console.log(JSON.stringify(all, null, 2));
           return;
@@ -31,16 +47,24 @@ export function registerSkills(program: Command): void {
           console.log(pc.dim('No skills yet. Nero creates them after reusable multi-step tasks, or use `nero skills new`.'));
           return;
         }
-        for (const skill of all) printSkill(skill);
+        for (const skill of all) {
+          printSkill(skill);
+          if (!skill.available) {
+            console.log(
+              pc.dim(`  only applies in the ${skill.profile} profile (active: ${engine.config.profile})`),
+            );
+          }
+        }
       });
     });
 
   skills
     .command('search <query...>')
     .description('Search skills')
-    .action(async (parts: string[]) => {
+    .option('--profile <scope>', 'search within dev | offensive | defensive | shared')
+    .action(async (parts: string[], options: { profile?: string }) => {
       await withEngine(program, async (engine) => {
-        const matches = await engine.searchSkills(parts.join(' '), 10);
+        const matches = await engine.searchSkills(parts.join(' '), 10, parseScope(options.profile));
         if (matches.length === 0) {
           console.log(pc.dim('No matching skills.'));
           return;
@@ -55,14 +79,32 @@ export function registerSkills(program: Command): void {
     .option('--json', 'output JSON')
     .action(async (name: string, options: { json?: boolean }) => {
       await withEngine(program, async (engine) => {
-        const skill = engine.getSkill(name);
+        const skill = engine.getSkillAny(name);
         if (!skill) throw new Error(`Skill not found: ${name}`);
         if (options.json) {
           console.log(JSON.stringify(skill, null, 2));
           return;
         }
         printSkill(skill, true);
-        console.log(pc.dim(`updated ${formatDate(skill.updatedAt)} · uses ${skill.uses}`));
+        console.log(pc.dim(`updated ${formatDate(skill.updatedAt)} · uses ${skill.uses} · profile ${skill.profile}`));
+        if (!skill.available) {
+          console.log(
+            pc.dim(`only applies in the ${skill.profile} profile (active: ${engine.config.profile})`),
+          );
+        }
+      });
+    });
+
+  skills
+    .command('move <name> <scope>')
+    .description('Move a skill to another profile scope (dev | offensive | defensive | shared)')
+    .action(async (name: string, scope: string) => {
+      await withEngine(program, async (engine) => {
+        const target = parseScope(scope);
+        if (!target) throw new Error('A target scope is required.');
+        const skill = await engine.setSkillProfile(name, target);
+        if (!skill) throw new Error(`Skill not found: ${name}`);
+        console.log(`${pc.green('moved')} ${skill.name} → ${skill.profile}\n${pc.dim(skill.path)}`);
       });
     });
 
@@ -83,6 +125,7 @@ export function registerSkills(program: Command): void {
     .requiredOption('--description <text>', 'when should Nero use this skill?')
     .option('--file <path>', 'Markdown file with the guide')
     .option('--tags <tags>', 'comma-separated tags')
+    .option('--profile <scope>', 'file under dev | offensive | defensive | shared (default: active profile)')
     .action(async (options: SkillCreateOptions) => {
       await withEngine(program, async (engine) => {
         const content = options.file
@@ -95,6 +138,7 @@ export function registerSkills(program: Command): void {
           content,
           tags: (options.tags ?? '').split(',').map((tag) => tag.trim()).filter(Boolean),
           source: options.source === 'auto' ? 'auto' : 'manual',
+          profile: parseScope(options.profile),
         });
         console.log(`${pc.green('created')} ${skill.name}\n${pc.dim(skill.path)}`);
       });

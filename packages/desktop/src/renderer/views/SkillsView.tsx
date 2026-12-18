@@ -259,6 +259,11 @@ export function SkillsView(props: {
                         {skill.name}
                         {pinned ? <span className="pin-badge" title="Pinned to this session">◉ pinned</span> : null}
                         {skill.enabled ? null : <span className="off-badge">disabled</span>}
+                        {skill.available ? null : (
+                          <span className="off-badge" title={`Only applies in the ${skill.profile} profile`}>
+                            {skill.profile} only
+                          </span>
+                        )}
                       </div>
                       <div className="skill-desc">{skill.description}</div>
                       <div className="list-meta">

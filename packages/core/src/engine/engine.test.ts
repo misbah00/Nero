@@ -227,4 +227,108 @@ describe('NeroEngine', () => {
       await engine.dispose();
     }
   });
+
+  it('keeps the profile and the offensive posture in sync', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-ws-');
+    const engine = await NeroEngine.create({
+      home,
+      workspace,
+      env: {},
+      loadEnvFiles: false,
+      loggerStderr: false,
+    });
+
+    try {
+      expect(engine.config.profile).toBe('dev');
+      expect(engine.config.offensive.enabled).toBe(false);
+
+      engine.updateGeneralSettings({ profile: 'offensive' });
+      expect(engine.config.profile).toBe('offensive');
+      expect(engine.config.offensive.enabled).toBe(true);
+      expect(JSON.parse(readFileSync(engine.paths.configFile, 'utf8'))).toMatchObject({
+        profile: 'offensive',
+        offensive: { enabled: true },
+      });
+
+      engine.updateGeneralSettings({ profile: 'dev' });
+      expect(engine.config.profile).toBe('dev');
+      expect(engine.config.offensive.enabled).toBe(false);
+
+      // The legacy switch still works and moves the profile with it.
+      engine.updateGeneralSettings({ offensiveEnabled: true });
+      expect(engine.config.profile).toBe('offensive');
+      expect(engine.config.offensive.enabled).toBe(true);
+
+      engine.updateGeneralSettings({ offensiveEnabled: false });
+      expect(engine.config.profile).toBe('dev');
+      expect(engine.config.offensive.enabled).toBe(false);
+
+      // Defensive keeps the gates on, like dev.
+      engine.updateGeneralSettings({ profile: 'defensive' });
+      expect(engine.config.profile).toBe('defensive');
+      expect(engine.config.offensive.enabled).toBe(false);
+      expect(JSON.parse(readFileSync(engine.paths.configFile, 'utf8'))).toMatchObject({
+        profile: 'defensive',
+        offensive: { enabled: false },
+      });
+    } finally {
+      await engine.dispose();
+    }
+  });
+
+  it('scopes memories and skills to the active profile', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-ws-');
+    const engine = await NeroEngine.create({
+      home,
+      workspace,
+      env: {},
+      loadEnvFiles: false,
+      loggerStderr: false,
+    });
+
+    try {
+      engine.updateGeneralSettings({ profile: 'dev' });
+      await engine.remember('Dev note about the monorepo layout');
+      await engine.createSkill({
+        name: 'Dev skill',
+        description: 'Dev-scoped skill',
+        content: 'Run the tests before claiming success.',
+      });
+
+      engine.updateGeneralSettings({ profile: 'offensive' });
+      await engine.remember('Offensive note about nmap capabilities');
+      await engine.createSkill({
+        name: 'Offensive skill',
+        description: 'Offensive-scoped skill',
+        content: 'Enumerate endpoints before testing them.',
+      });
+
+      expect(engine.listMemories().map((entry) => entry.content)).toEqual([
+        'Offensive note about nmap capabilities',
+      ]);
+      // Skills stay listed across profiles, annotated with `available`.
+      expect(engine.listSkills().map((skill) => skill.name).sort()).toEqual(['Dev skill', 'Offensive skill']);
+      expect(engine.listSkills().find((skill) => skill.name === 'Offensive skill')?.available).toBe(true);
+      expect(engine.listSkills().find((skill) => skill.name === 'Dev skill')?.available).toBe(false);
+
+      engine.updateGeneralSettings({ profile: 'dev' });
+      expect(engine.listMemories().map((entry) => entry.content)).toEqual([
+        'Dev note about the monorepo layout',
+      ]);
+      expect(engine.listSkills().find((skill) => skill.name === 'Dev skill')?.available).toBe(true);
+      expect(engine.listSkills().find((skill) => skill.name === 'Offensive skill')?.available).toBe(false);
+
+      // Shared entries stay visible everywhere.
+      await engine.remember('Shared note visible in every profile', { profile: 'shared' });
+      engine.updateGeneralSettings({ profile: 'defensive' });
+      expect(engine.listMemories().map((entry) => entry.content)).toEqual([
+        'Shared note visible in every profile',
+      ]);
+      expect(engine.listSkills().every((skill) => !skill.available)).toBe(true);
+    } finally {
+      await engine.dispose();
+    }
+  });
 });

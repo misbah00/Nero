@@ -137,13 +137,27 @@ export function registerConfig(program: Command): void {
           const flag = value === 'true' || value === '1';
           patch.scheduler = { enabled: flag };
           engine.config.scheduler.enabled = flag;
+        } else if (key === 'offensive.enabled' || key === 'offensive') {
+          const flag = value === 'true' || value === '1';
+          patch.offensive = { enabled: flag };
+          patch.profile = flag ? 'offensive' : 'dev';
+          engine.config.offensive.enabled = flag;
+          engine.config.profile = flag ? 'offensive' : 'dev';
+        } else if (key === 'profile') {
+          if (value !== 'dev' && value !== 'offensive' && value !== 'defensive') {
+            throw new Error('profile must be "dev", "offensive" or "defensive".');
+          }
+          patch.profile = value;
+          patch.offensive = { enabled: value === 'offensive' };
+          engine.config.profile = value;
+          engine.config.offensive.enabled = value === 'offensive';
         } else if (key === 'mcp.enabled') {
           const flag = value === 'true' || value === '1';
           patch.mcp = { enabled: flag };
           engine.config.mcp.enabled = flag;
         } else {
           throw new Error(
-            `Unsupported key "${key}". Try default-model, mode, scheduler.timezone, temperature, maxTokens, maxSteps, logLevel, ui.showReasoning, memory.enabled, memory.autoCapture, skills.autoCreate, scheduler.enabled, mcp.enabled.`,
+            `Unsupported key "${key}". Try default-model, mode, profile, scheduler.timezone, temperature, maxTokens, maxSteps, logLevel, ui.showReasoning, memory.enabled, memory.autoCapture, skills.autoCreate, scheduler.enabled, offensive.enabled, mcp.enabled.`,
           );
         }
         persistConfigPatch(engine.paths, patch);

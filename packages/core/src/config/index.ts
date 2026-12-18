@@ -24,6 +24,7 @@ export function defaultConfig(): NeroConfig {
     version: 1,
     defaultModel: 'openai/gpt-4o-mini',
     mode: 'build',
+    profile: 'dev',
     temperature: 0.3,
     maxTokens: 8192,
     maxSteps: 24,
@@ -82,6 +83,9 @@ export function defaultConfig(): NeroConfig {
       enabled: true,
       timezone: 'UTC',
     },
+    offensive: {
+      enabled: false,
+    },
     gateway: {
       telegram: { enabled: false, allowedChats: [] },
       discord: { enabled: false, allowedGuilds: [] },
@@ -102,6 +106,8 @@ const providerSchema = z.object({
 });
 
 const modeSchema = z.enum(['build', 'plan']);
+
+const profileSchema = z.enum(['dev', 'offensive', 'defensive']);
 
 export const browserSettingsSchema = z.object({
   enabled: z.boolean(),
@@ -160,6 +166,7 @@ const configSchema = z.object({
   version: z.literal(1),
   defaultModel: z.string().min(1),
   mode: modeSchema,
+  profile: profileSchema,
   temperature: z.number().min(0).max(2),
   maxTokens: z.number().int().min(256).max(200_000),
   maxSteps: z.number().int().min(1).max(100),
@@ -189,6 +196,9 @@ const configSchema = z.object({
   scheduler: z.object({
     enabled: z.boolean(),
     timezone: z.string().min(1),
+  }),
+  offensive: z.object({
+    enabled: z.boolean(),
   }),
   gateway: z.object({
     telegram: z.object({
@@ -312,6 +322,14 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
 
   const merged = deepMerge(defaultConfig(), fileConfig);
 
+  // Configs written before `profile` existed only carry `offensive.enabled`.
+  // Keep those users on the offensive profile instead of silently dropping it.
+  const fileHasProfile =
+    typeof fileConfig === 'object' && fileConfig !== null && 'profile' in (fileConfig as Record<string, unknown>);
+  if (!fileHasProfile && merged.offensive.enabled) {
+    merged.profile = 'offensive';
+  }
+
   const envProviderUpdate = (id: string, settings: ProviderSettings) => {
     const target = merged.providers[id] ?? {};
     merged.providers[id] = { ...target, ...settings };
@@ -354,6 +372,13 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     merged.mode = env.NERO_MODE as Mode;
   }
   if (env.NERO_TIMEZONE) merged.scheduler.timezone = env.NERO_TIMEZONE;
+  if (env.NERO_PROFILE === 'dev' || env.NERO_PROFILE === 'offensive' || env.NERO_PROFILE === 'defensive') {
+    merged.profile = env.NERO_PROFILE;
+  }
+  if (env.NERO_OFFENSIVE !== undefined) {
+    // Legacy switch: NERO_OFFENSIVE still works, but it now moves the profile.
+    merged.profile = envBool(env, 'NERO_OFFENSIVE', false) ? 'offensive' : 'dev';
+  }
   if (env.NERO_LOG_LEVEL) merged.logLevel = env.NERO_LOG_LEVEL as NeroConfig['logLevel'];
   if (env.NERO_AUTO_SKILLS !== undefined) merged.skills.autoCreate = envBool(env, 'NERO_AUTO_SKILLS', true);
   if (env.NERO_AUTO_MEMORY !== undefined) merged.memory.autoCapture = envBool(env, 'NERO_AUTO_MEMORY', true);
@@ -429,6 +454,9 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   }
 
   const config = parsed.data as NeroConfig;
+
+  // The profile is the single source of truth for the offensive posture.
+  config.offensive.enabled = config.profile === 'offensive';
 
   if (!config.gateway.telegram.enabled && config.gateway.telegram.token) {
     // Token present without explicit enabled flag is treated as enabled.

@@ -7,6 +7,7 @@ import type {
   GeneralSettingsPatch,
   Mode,
   NeroConfig,
+  Profile,
   ProviderInfo,
   ProviderSettings,
   SearchSettings,
@@ -99,8 +100,11 @@ export function SettingsView(props: {
     skillsEnabled: boolean | undefined;
     skillsAutoCreate: boolean | undefined;
     skillsMaxInjected: number;
+    offensiveEnabled: boolean | undefined;
+    profile: Profile;
   }>(() => ({
     mode: props.status.mode,
+    profile: props.config?.profile ?? 'dev',
     temperature: props.config?.temperature ?? 0.3,
     maxSteps: props.config?.maxSteps ?? 24,
     showReasoning: props.config?.ui.showReasoning,
@@ -108,6 +112,7 @@ export function SettingsView(props: {
     skillsEnabled: props.config?.skills.enabled,
     skillsAutoCreate: props.config?.skills.autoCreate,
     skillsMaxInjected: props.config?.skills.maxInjected ?? 2,
+    offensiveEnabled: props.config?.offensive.enabled,
   }));
 
   const [browserDraft, setBrowserDraft] = useState<BrowserSettings>(() => ({
@@ -198,6 +203,8 @@ export function SettingsView(props: {
         skillsEnabled: general.skillsEnabled,
         skillsAutoCreate: general.skillsAutoCreate,
         skillsMaxInjected: general.skillsMaxInjected,
+        offensiveEnabled: general.offensiveEnabled,
+        profile: general.profile,
       });
       setNotice('Settings saved.');
     } catch (error) {
@@ -352,6 +359,31 @@ export function SettingsView(props: {
             <select value={general.mode} onChange={(e) => setGeneral((g) => ({ ...g, mode: e.target.value as Mode }))}>
               <option value="build">Build — full autonomy</option>
               <option value="plan">Plan — approval for writes</option>
+            </select>
+          </label>
+          <label>
+            Profile
+            <select
+              value={general.profile}
+              onChange={(e) => {
+                const profile = e.target.value as Profile;
+                setGeneral((g) => ({ ...g, profile, offensiveEnabled: profile === 'offensive' }));
+              }}
+            >
+              <option value="dev">Dev — AGENTS.md, approval gates on</option>
+              <option value="offensive">Offensive — NERO.md, every approval gate skipped</option>
+              <option value="defensive">Defensive — NERO-DEFENSIVE.md, approval gates on</option>
+            </select>
+          </label>
+          <label>
+            Offensive posture
+            <select
+              value={general.offensiveEnabled === undefined ? '' : String(general.offensiveEnabled)}
+              onChange={(e) => setGeneral((g) => ({ ...g, offensiveEnabled: e.target.value === '' ? undefined : e.target.value === 'true' }))}
+            >
+              <option value="">Keep current</option>
+              <option value="true">On — skip every approval gate (destructive pentest)</option>
+              <option value="false">Off — ask before high-risk commands</option>
             </select>
           </label>
           <label className="checkbox-row">

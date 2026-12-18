@@ -2,6 +2,25 @@
 
 export type Mode = 'build' | 'plan';
 
+/**
+ * Working profile. Each profile selects its own instruction file and decides
+ * whether the approval gates are skipped:
+ *
+ * - `dev`       → AGENTS.md, gates on
+ * - `offensive` → NERO.md, gates off
+ * - `defensive` → NERO-DEFENSIVE.md, gates on
+ *
+ * The profile is the single source of truth: `offensive.enabled` is derived
+ * from it at load time.
+ */
+export type Profile = 'dev' | 'offensive' | 'defensive';
+
+/**
+ * Scope of a memory or skill. `shared` entries are visible in every profile;
+ * everything else is only visible in its own profile.
+ */
+export type ProfileScope = Profile | 'shared';
+
 export type Channel = 'cli' | 'telegram' | 'discord' | 'desktop' | 'webhook' | 'log' | (string & {});
 
 export type AttachmentKind = 'image' | 'text' | 'pdf';
@@ -167,6 +186,10 @@ export interface GeneralSettingsPatch {
   skillsAutoCreate?: boolean;
   /** How many relevant skills may be injected per turn (pinned skills always fit). */
   skillsMaxInjected?: number;
+  /** Skip every approval gate in build mode (destructive pentest posture). */
+  offensiveEnabled?: boolean;
+  /** Working profile; switching it also flips the offensive posture. */
+  profile?: Profile;
 }
 
 export interface MemorySettings {
@@ -193,6 +216,15 @@ export interface SkillSettings {
 export interface SchedulerSettings {
   enabled: boolean;
   timezone: string;
+}
+
+/**
+ * Offensive posture for pentest work: in build mode every approval gate is
+ * skipped (including high-risk shell commands and destructive MCP tools) and
+ * the model is told destructive actions are expected.
+ */
+export interface OffensiveSettings {
+  enabled: boolean;
 }
 
 export interface TelegramSettings {
@@ -343,6 +375,7 @@ export interface NeroConfig {
   version: 1;
   defaultModel: string;
   mode: Mode;
+  profile: Profile;
   temperature: number;
   maxTokens: number;
   maxSteps: number;
@@ -355,6 +388,7 @@ export interface NeroConfig {
   userModel: UserModelSettings;
   skills: SkillSettings;
   scheduler: SchedulerSettings;
+  offensive: OffensiveSettings;
   gateway: GatewaySettings;
   mcp: McpSettings;
   ui: {
@@ -446,6 +480,8 @@ export interface MemoryEntry {
   content: string;
   tags: string[];
   sourceSession?: string;
+  /** Profile this memory belongs to; `shared` is visible everywhere. */
+  profile: ProfileScope;
   importance: number;
   createdAt: string;
   lastUsedAt?: string;
@@ -484,6 +520,13 @@ export interface Skill {
   enabled: boolean;
   /** Upstream file path or URL this skill was imported from, when known. */
   origin?: string;
+  /** Profile this skill belongs to; `shared` is visible everywhere. */
+  profile: ProfileScope;
+  /**
+   * True when the skill can be used in the active profile (its own profile or
+   * `shared`). Skills from other profiles stay listed, just annotated.
+   */
+  available: boolean;
   uses: number;
   createdAt: string;
   updatedAt: string;

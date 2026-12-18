@@ -1,4 +1,5 @@
-import type { Skill } from '../types.js';
+import type { ProfileScope, Skill } from '../types.js';
+import { normalizeScope, scopeClause } from './memories.js';
 import type { NeroDatabase } from './database.js';
 
 interface SkillRow {
@@ -11,6 +12,7 @@ interface SkillRow {
   source: string;
   enabled?: number | null;
   origin?: string | null;
+  profile?: string | null;
   embedding: string | null;
   uses: number;
   created_at: string;
@@ -36,6 +38,8 @@ function rowToSkill(row: SkillRow): Skill {
       row.source === 'auto' || row.source === 'builtin' || row.source === 'imported' ? row.source : 'manual',
     enabled: row.enabled === null || row.enabled === undefined ? true : Number(row.enabled) !== 0,
     origin: row.origin ?? undefined,
+    profile: normalizeScope(row.profile),
+    available: true,
     uses: Number(row.uses),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -53,24 +57,43 @@ export interface UpsertSkillInput {
   /** Defaults to the existing row's flag (or true for new skills). */
   enabled?: boolean;
   origin?: string;
+  /** Profile this skill belongs to. Defaults to the existing row's scope or `shared`. */
+  profile?: ProfileScope;
 }
 
 export class SkillStore {
   constructor(private readonly db: NeroDatabase) {}
 
-  list(): Skill[] {
+  list(profile?: ProfileScope): Skill[] {
+    const scope = scopeClause(profile);
     return this.db
-      .all<SkillRow>('SELECT * FROM skills ORDER BY updated_at DESC')
+      .all<SkillRow>(`SELECT * FROM skills WHERE 1 = 1${scope.sql} ORDER BY updated_at DESC`, ...scope.params)
       .map(rowToSkill);
   }
 
-  getByName(name: string): Skill | undefined {
-    const row = this.db.get<SkillRow>('SELECT * FROM skills WHERE lower(name) = lower(?) LIMIT 1', name);
+  /** Every skill regardless of scope, so callers can annotate the off-profile ones. */
+  listAll(): Skill[] {
+    return this.db.all<SkillRow>('SELECT * FROM skills ORDER BY updated_at DESC').map(rowToSkill);
+  }
+
+  getByName(name: string, profile?: ProfileScope): Skill | undefined {
+    const scope = scopeClause(profile);
+    const row = this.db.get<SkillRow>(
+      `SELECT * FROM skills WHERE lower(name) = lower(?)${scope.sql} LIMIT 1`,
+      name,
+      ...scope.params,
+    );
     return row ? rowToSkill(row) : undefined;
   }
 
-  get(idOrName: string): Skill | undefined {
-    const row = this.db.get<SkillRow>('SELECT * FROM skills WHERE id = ? OR lower(name) = lower(?) LIMIT 1', idOrName, idOrName);
+  get(idOrName: string, profile?: ProfileScope): Skill | undefined {
+    const scope = scopeClause(profile);
+    const row = this.db.get<SkillRow>(
+      `SELECT * FROM skills WHERE (id = ? OR lower(name) = lower(?))${scope.sql} LIMIT 1`,
+      idOrName,
+      idOrName,
+      ...scope.params,
+    );
     return row ? rowToSkill(row) : undefined;
   }
 
@@ -79,7 +102,7 @@ export class SkillStore {
     const existing = this.db.get<SkillRow>('SELECT * FROM skills WHERE id = ?', input.id);
     if (existing) {
       this.db.run(
-        `UPDATE skills SET name = ?, description = ?, tags = ?, content = ?, path = ?, source = ?, enabled = ?, origin = ?, updated_at = ?
+        `UPDATE skills SET name = ?, description = ?, tags = ?, content = ?, path = ?, source = ?, enabled = ?, origin = ?, profile = ?, updated_at = ?
          WHERE id = ?`,
         input.name,
         input.description,
@@ -89,13 +112,14 @@ export class SkillStore {
         input.source,
         input.enabled === undefined ? (existing.enabled ?? 1) : input.enabled ? 1 : 0,
         input.origin ?? existing.origin ?? null,
+        input.profile ?? normalizeScope(existing.profile),
         now,
         input.id,
       );
     } else {
       this.db.run(
-        `INSERT INTO skills (id, name, description, tags, content, path, source, enabled, origin, uses, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        `INSERT INTO skills (id, name, description, tags, content, path, source, enabled, origin, profile, uses, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
         input.id,
         input.name,
         input.description,
@@ -105,6 +129,7 @@ export class SkillStore {
         input.source,
         input.enabled === undefined ? 1 : input.enabled ? 1 : 0,
         input.origin ?? null,
+        normalizeScope(input.profile),
         now,
         now,
       );
@@ -118,8 +143,12 @@ export class SkillStore {
     this.db.run('UPDATE skills SET embedding = ? WHERE id = ?', JSON.stringify(embedding), id);
   }
 
-  withEmbeddings(): Array<{ skill: Skill; embedding: number[] }> {
-    const rows = this.db.all<SkillRow>('SELECT * FROM skills WHERE embedding IS NOT NULL');
+  withEmbeddings(profile?: ProfileScope): Array<{ skill: Skill; embedding: number[] }> {
+    const scope = scopeClause(profile);
+    const rows = this.db.all<SkillRow>(
+      `SELECT * FROM skills WHERE embedding IS NOT NULL${scope.sql}`,
+      ...scope.params,
+    );
     const output: Array<{ skill: Skill; embedding: number[] }> = [];
     for (const row of rows) {
       if (!row.embedding) continue;
@@ -143,8 +172,12 @@ export class SkillStore {
     this.db.run('DELETE FROM skills WHERE id = ?', id);
   }
 
-  count(): number {
-    const row = this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM skills');
+  count(profile?: ProfileScope): number {
+    const scope = scopeClause(profile);
+    const row = this.db.get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM skills WHERE 1 = 1${scope.sql}`,
+      ...scope.params,
+    );
     return Number(row?.count ?? 0);
   }
 }

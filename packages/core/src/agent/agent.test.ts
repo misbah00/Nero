@@ -216,6 +216,85 @@ describe('agent mode enforcement', () => {
     }
   });
 
+  it('skips the high-risk shell approval in build mode when the offensive posture is on', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-agent-ws-');
+    vi.stubGlobal(
+      'fetch',
+      mockProvider([
+        () => sse([
+          toolCall('call_bash', 'bash', { command: 'dd if=/dev/zero of=/dev/null bs=1 count=1' }),
+          finish('tool_calls'),
+        ]),
+        () => sse([text('Command ran.'), finish('stop')]),
+      ]),
+    );
+
+    const engine = await createEngine(home, workspace);
+    const approvals: ApprovalRequest[] = [];
+    try {
+      engine.updateGeneralSettings({ offensiveEnabled: true });
+      const session = engine.createSession({ mode: 'build', workspace });
+      await collect(
+        engine.chat('Clean up', {
+          sessionId: session.id,
+          mode: 'build',
+          learn: false,
+          approve: async (request) => {
+            approvals.push(request);
+            return false;
+          },
+        }),
+      );
+
+      expect(approvals).toHaveLength(0);
+    } finally {
+      await engine.dispose();
+    }
+  });
+
+  it('sends only the profile instructions to the model', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-agent-ws-');
+    writeFileSync(path.join(workspace, 'AGENTS.md'), '# DEV BRIEF MARKER\n');
+    writeFileSync(path.join(workspace, 'NERO.md'), '# OFFENSIVE POSTURE MARKER\n');
+
+    const bodies: string[] = [];
+    const provider = mockProvider([
+      () => sse([text('ok'), finish('stop')]),
+      () => sse([text('ok'), finish('stop')]),
+      () => sse([text('ok'), finish('stop')]),
+    ]);
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      if (!String(input).includes('/embeddings')) bodies.push(String(init?.body ?? ''));
+      return provider(input, init);
+    });
+
+    const engine = await createEngine(home, workspace);
+    try {
+      const devSession = engine.createSession({ mode: 'build', workspace });
+      await collect(engine.chat('hello', { sessionId: devSession.id, mode: 'build', learn: false }));
+      expect(bodies[0]).toContain('DEV BRIEF MARKER');
+      expect(bodies[0]).not.toContain('OFFENSIVE POSTURE MARKER');
+
+      engine.updateGeneralSettings({ profile: 'offensive' });
+      const offensiveSession = engine.createSession({ mode: 'build', workspace });
+      await collect(engine.chat('hello', { sessionId: offensiveSession.id, mode: 'build', learn: false }));
+      expect(bodies[1]).toContain('OFFENSIVE POSTURE MARKER');
+      expect(bodies[1]).not.toContain('DEV BRIEF MARKER');
+
+      writeFileSync(path.join(workspace, 'NERO-DEFENSIVE.md'), '# DEFENSIVE POSTURE MARKER\n');
+      engine.updateGeneralSettings({ profile: 'defensive' });
+      const defensiveSession = engine.createSession({ mode: 'build', workspace });
+      await collect(engine.chat('hello', { sessionId: defensiveSession.id, mode: 'build', learn: false }));
+      expect(bodies[2]).toContain('DEFENSIVE POSTURE MARKER');
+      expect(bodies[2]).not.toContain('DEV BRIEF MARKER');
+      expect(bodies[2]).not.toContain('OFFENSIVE POSTURE MARKER');
+    } finally {
+      await engine.dispose();
+    }
+  });
+
   it('restores changed files and removes new files when undoing the last run', async () => {
     const home = tempDir();
     const workspace = tempDir('nero-agent-ws-');

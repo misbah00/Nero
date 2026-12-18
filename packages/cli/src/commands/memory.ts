@@ -1,10 +1,20 @@
 import type { Command } from 'commander';
 import pc from 'picocolors';
-import type { MemoryKind } from '@nero/core';
+import type { MemoryKind, ProfileScope } from '@nero/core';
 import { formatDate } from '../format.js';
 import { withEngine } from './context.js';
 
 const KINDS: MemoryKind[] = ['fact', 'preference', 'episode', 'project', 'goal'];
+
+const SCOPES: ProfileScope[] = ['dev', 'offensive', 'defensive', 'shared'];
+
+function parseScope(raw: string | undefined): ProfileScope | undefined {
+  if (!raw) return undefined;
+  if (!SCOPES.includes(raw as ProfileScope)) {
+    throw new Error(`Profile scope must be one of: ${SCOPES.join(', ')}.`);
+  }
+  return raw as ProfileScope;
+}
 
 function parseKind(raw: string | undefined): MemoryKind | undefined {
   if (!raw) return undefined;
@@ -22,12 +32,14 @@ export function registerMemory(program: Command): void {
     .description('List stored memories')
     .option('-n, --limit <count>', 'maximum entries', '20')
     .option('--kind <kind>', 'filter by fact | preference | episode | project | goal')
+    .option('--profile <scope>', 'filter by dev | offensive | defensive | shared')
     .option('--json', 'output JSON')
-    .action(async (options: { limit: string; kind?: string; json?: boolean }) => {
+    .action(async (options: { limit: string; kind?: string; profile?: string; json?: boolean }) => {
       await withEngine(program, async (engine) => {
         const entries = engine.listMemories({
           limit: Number.parseInt(options.limit, 10) || 20,
           kind: parseKind(options.kind),
+          profile: parseScope(options.profile),
         });
         if (options.json) {
           console.log(JSON.stringify(entries, null, 2));
@@ -51,10 +63,15 @@ export function registerMemory(program: Command): void {
     .command('search <query...>')
     .description('Semantic/keyword search over memories')
     .option('-n, --limit <count>', 'maximum results', '10')
+    .option('--profile <scope>', 'search within dev | offensive | defensive | shared')
     .option('--json', 'output JSON')
-    .action(async (parts: string[], options: { limit: string; json?: boolean }) => {
+    .action(async (parts: string[], options: { limit: string; profile?: string; json?: boolean }) => {
       await withEngine(program, async (engine) => {
-        const entries = await engine.searchMemory(parts.join(' '), Number.parseInt(options.limit, 10) || 10);
+        const entries = await engine.searchMemory(
+          parts.join(' '),
+          Number.parseInt(options.limit, 10) || 10,
+          parseScope(options.profile),
+        );
         if (options.json) {
           console.log(JSON.stringify(entries, null, 2));
           return;
@@ -78,13 +95,15 @@ export function registerMemory(program: Command): void {
     .description('Store a durable fact or preference')
     .option('--kind <kind>', 'fact | preference | episode | project | goal', 'fact')
     .option('--tags <tags>', 'comma-separated tags')
-    .action(async (parts: string[], options: { kind: string; tags?: string }) => {
+    .option('--profile <scope>', 'file under dev | offensive | defensive | shared (default: active profile)')
+    .action(async (parts: string[], options: { kind: string; tags?: string; profile?: string }) => {
       await withEngine(program, async (engine) => {
         const content = parts.join(' ').trim();
         if (!content) throw new Error('Memory content cannot be empty.');
         const entry = await engine.remember(content, {
           kind: parseKind(options.kind),
           tags: (options.tags ?? '').split(',').map((tag) => tag.trim()).filter(Boolean),
+          profile: parseScope(options.profile),
         });
         console.log(`${pc.green('remembered')} ${pc.dim(entry.id)} ${entry.content}`);
       });
@@ -99,6 +118,19 @@ export function registerMemory(program: Command): void {
         const removed = engine.deleteMemory(id);
         if (!removed) throw new Error(`Memory not found: ${id}`);
         console.log(`${pc.green('deleted')} ${id}`);
+      });
+    });
+
+  memory
+    .command('move <id> <scope>')
+    .description('Move a memory to another profile scope (dev | offensive | defensive | shared)')
+    .action(async (id: string, scope: string) => {
+      await withEngine(program, async (engine) => {
+        const target = parseScope(scope);
+        if (!target) throw new Error('A target scope is required.');
+        const entry = engine.setMemoryProfile(id, target);
+        if (!entry) throw new Error(`Memory not found: ${id}`);
+        console.log(`${pc.green('moved')} ${entry.id} → ${entry.profile}`);
       });
     });
 
