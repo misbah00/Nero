@@ -556,9 +556,42 @@ npm run desktop        # Vite + Electron dev
 
 Tests cover config merging/redaction, SQLite/FTS memory, the engine lifecycle, file tools and sandboxing, providers with mocked streams, MCP stdio discovery/calls/resources/prompts, OAuth discovery/registration/PKCE/token refresh, browser navigation/snapshots/typing/screenshots against a local page, vision requests for OpenAI-compatible and Anthropic endpoints, web search providers against a local HTTP fixture, attachment extraction (text, PDF, image-vision), attachment persistence/context expansion, and cron helpers.
 
+## Data and privacy
+
+Everything Nero learns about you lives in `~/.nero/`, **outside** any repository you work in:
+
+| Path | Contents |
+| --- | --- |
+| `~/.nero/nero.db` | Sessions, messages, memories, user model, skills index, schedules |
+| `~/.nero/USER.md` | Rendered mirror of the user model (editable, imported back on read) |
+| `~/.nero/skills/<profile>/<slug>/SKILL.md` | Skill files |
+| `~/.nero/config.json` | Provider settings, base URLs and API keys (mode `0600`) |
+| `~/.nero/mcp-auth.json` | MCP OAuth tokens and client registrations (mode `0600`) |
+| `~/.nero/checkpoints/`, `screenshots/`, `attachments/`, `logs/` | Undo snapshots, screenshots, downloaded attachments, logs |
+
+Nero has **no telemetry, no analytics and no sync service**. Nothing is uploaded to a Nero-operated server, and the repository itself contains no personal data — the `.gitignore` excludes `.nero/`, `.env` and local engagement artifacts, so committing or pushing the project never carries your memories, skills, user model or provider keys. Skills are also indexed from `<workspace>/.nero/skills`, which is ignored by the same rule; use `git add -f` only if you deliberately want to publish a skill with the repo.
+
+What *does* leave your machine is what you send to the model provider you configured:
+
+- **Every run:** the system prompt, which includes the rendered user model, the top `memory.maxInjected` memories (default 8, capped at 3200 chars), the top `skills.maxInjected` skills plus any pinned skills (default 2, each truncated to 3000 chars, 6000 chars total), and the project instruction file (`AGENTS.md` / `NERO.md` / `NERO-DEFENSIVE.md`). The prompt also names the skills directory, so the agent can call `read_skill` for the untruncated file.
+- **After a successful run:** the conversation transcript is sent back to the provider for memory and skill extraction when `memory.autoCapture` / `skills.autoCreate` are enabled. Tool output is excluded from the memory transcript and included in the skill transcript.
+- **Embeddings:** when an embedding provider is configured, each stored memory and skill is sent to that provider to compute its vector. Retrieval falls back to keyword-only search when embeddings are unavailable.
+- **Other configured services:** web search queries go to the selected search provider, screenshots and images go to the vision provider, and MCP tool arguments go to the MCP server you called.
+
+To keep more data local, point a provider at Ollama or LM Studio, or turn injection and auto-learning off:
+
+```bash
+NERO_AUTO_MEMORY=false NERO_AUTO_SKILLS=false nero chat   # no transcript extraction
+nero config set memory.enabled false                       # no memory injection at all
+nero config set skills.autoCreate false                    # no automatic skill creation
+```
+
+`memory.maxInjected` (default 8) and `skills.maxInjected` (default 2) are not exposed by `nero config set`; set them in `~/.nero/config.json` — `0` disables automatic injection while keeping the stores intact.
+
 ## Security notes
 
 - API keys stay in the environment or `.env`; `nero config show` and the API return redacted values.
+- `~/.nero/config.json` holds provider keys in plaintext (mode `0600`). It is not covered by `.gitignore` — it is safe only because it lives outside the repository, so do not copy it into a project tree.
 - Plan mode is enforced inside the tool registry, before any side effect — not just by prompt instructions.
 - File tools are sandboxed to the workspace; paths escaping it are rejected.
 - High-risk shell commands always require approval. Telegram/Discord allow-lists restrict who can talk to the bot.

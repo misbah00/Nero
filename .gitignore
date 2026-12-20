@@ -9,3 +9,11 @@ release/
 *.log
 .DS_Store
 coverage/
+
+# Local engagement artifacts — never part of the Nero source tree.
+/loot/
+/wordlists/
+/scripts/
+packages/desktop/loot/
+packages/desktop/csrf-poc/
+packages/desktop/imm_scope.html
