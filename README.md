@@ -2,7 +2,15 @@
 
 **A self-improving personal AI assistant and terminal-first coding agent.**
 
+<p>
+  <img src="packages/desktop/build/icon-dev.png" width="96" alt="Nero dev">
+  <img src="packages/desktop/build/icon-offensive.png" width="96" alt="Nero offensive">
+  <img src="packages/desktop/build/icon-defensive.png" width="96" alt="Nero defensive">
+</p>
+
 Nero is an open-source TypeScript monorepo with one shared core engine that powers a polished terminal UI, an Electron desktop app, and a 24/7 Telegram/Discord gateway. It reads and writes real code, remembers you across sessions, writes reusable skills, and runs scheduled work while you sleep — all on a cheap VPS or your laptop.
+
+Three profiles ship with it — **dev**, **offensive** and **defensive** — each with its own icon, accent colour, instruction file and memory scope. See [Profiles](#profiles).
 
 ```
 ┌───────────────────────────────┐
@@ -130,6 +138,18 @@ echo "review this diff" | nero run -
 High-risk commands (destructive shell operations, `sudo`, credential access, etc.) always require approval, even in Build mode. Every approval prompt shows the action, a human summary, the command or diff, and a risk level. In the TUI press `y` to allow once, `s` to allow for the session, `a` to always allow that exact action in the workspace, or `n`/`Esc` to deny. The desktop dialog offers the same choices with a colored diff. In Telegram and Discord you reply **yes/no**; headless/API calls deny by default. Remembered session/workspace rules can be reviewed and cleared in desktop Settings.
 
 Before every file write or edit, Nero snapshots the previous contents under `~/.nero/checkpoints/`, grouped by agent run. Use `/undo` in the TUI, `nero sessions undo`, or **Undo run** in the desktop context rail to restore all files changed by the latest run (new files are deleted). Changes made through `bash` are not covered by snapshots.
+
+## Profiles
+
+Nero ships three profiles. A profile is the single source of truth for posture: it picks the accent colour in the TUI, the window icon and welcome copy in the desktop app, the project instruction file that gets loaded, and whether the approval gate applies. Switch with `/profile <name>` in the TUI, `nero config set profile <name>`, or the Settings panel in the desktop app.
+
+| | Profile | Accent | Instructions | Approval gate |
+| --- | --- | --- | --- | --- |
+| <img src="packages/desktop/build/icon-dev.png" width="64" alt="Nero dev icon"> | **dev** | neon blue | `AGENTS.md` | on |
+| <img src="packages/desktop/build/icon-offensive.png" width="64" alt="Nero offensive icon"> | **offensive** | neon red | `NERO.md` | off in Build mode |
+| <img src="packages/desktop/build/icon-defensive.png" width="64" alt="Nero defensive icon"> | **defensive** | neon green | `NERO-DEFENSIVE.md` | on |
+
+Memories and skills are scoped per profile (`dev`, `offensive`, `defensive`, plus a `shared` pool every profile sees), so a pentest note never leaks into a coding session. Each profile also gets its own Electron user-data directory, which lets the dev and offensive windows run side by side instead of focusing each other.
 
 ## Providers
 
