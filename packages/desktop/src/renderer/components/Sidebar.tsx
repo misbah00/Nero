@@ -1,5 +1,6 @@
 import React from 'react';
-import type { EngineStatus, Session } from '@nero/core';
+import type { EngineStatus, Profile, Session } from '@nero/core';
+import { BRAND_ART } from './brand';
 
 export type View = 'chat' | 'memory' | 'skills' | 'schedules' | 'mcp' | 'settings';
 
@@ -56,6 +57,7 @@ export function Sidebar(props: {
   onNew: () => void;
   onDelete: (session: Session) => void;
   status: EngineStatus;
+  profile: Profile;
 }): React.ReactElement {
   const counts: Record<View, string | undefined> = {
     chat: String(props.sessions.length),
@@ -69,7 +71,12 @@ export function Sidebar(props: {
   return (
     <aside className="sidebar">
       <div className="brand">
-        <span className="brand-mark">◆</span>
+        <span
+          className={`brand-mark brand-mark-${props.profile}`}
+          role="img"
+          aria-label={`Nero ${props.profile} crest`}
+          style={{ backgroundImage: `url(${BRAND_ART[props.profile]})` }}
+        />
         <div>
           <div className="brand-name">NERO</div>
           <div className="brand-sub">self-improving agent</div>
@@ -115,7 +122,14 @@ export function Sidebar(props: {
                     if (event.key === 'Enter') props.onSelect(session);
                   }}
                 >
-                  <span className={`mode-dot ${session.mode}`} />
+                  <span
+                    className={`mode-dot ${session.mode} profile-${session.profile ?? props.profile}`}
+                    title={
+                      session.profile
+                        ? `${session.profile} profile · ${session.mode} mode`
+                        : `${session.mode} mode · profile not recorded`
+                    }
+                  />
                   <div className="session-main">
                     <div className="session-title">{session.title || 'New conversation'}</div>
                     {session.preview ? <div className="session-preview">{session.preview}</div> : null}

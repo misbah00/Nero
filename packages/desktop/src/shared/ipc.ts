@@ -19,6 +19,7 @@ import type {
   McpServerStatus,
   Mode,
   NeroConfig,
+  Profile,
   ProviderInfo,
   ProviderSettings,
   Schedule,
@@ -161,6 +162,8 @@ export interface CreateScheduleRequest {
 }
 
 export interface NeroBridge {
+  /** Profile passed by the main process before the first paint. */
+  initialProfile: Profile;
   status(): Promise<EngineStatus>;
   config(): Promise<NeroConfig>;
   setModel(selection: string): Promise<{ provider: string; model: string }>;

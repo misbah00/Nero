@@ -187,6 +187,13 @@ export function App(): React.ReactElement {
     }
   }, []);
 
+  // The profile selects the accent colour (dev = neon blue). main.tsx sets it
+  // before the first paint; this keeps it correct after a runtime switch.
+  useEffect(() => {
+    if (!config?.profile) return;
+    document.documentElement.setAttribute('data-profile', config.profile);
+  }, [config?.profile]);
+
   const refreshStatus = useCallback(async () => {
     const next = await window.nero.status();
     setStatus(next);
@@ -821,6 +828,7 @@ export function App(): React.ReactElement {
   }
 
   const providers: ProviderList = { current: model, providers: status.providers };
+  const profile = config?.profile ?? window.nero?.initialProfile ?? 'dev';
 
   return (
     <div className="app-shell">
@@ -834,6 +842,7 @@ export function App(): React.ReactElement {
         onNew={() => void newSession()}
         onDelete={(session) => void deleteSession(session)}
         status={status}
+        profile={profile}
       />
       <main className="main">
         <Topbar
@@ -856,6 +865,7 @@ export function App(): React.ReactElement {
                 messages={messages}
                 busy={busy}
                 mode={mode}
+                profile={profile}
                 onSend={(value, attachments) => void send(value, attachments)}
                 onStop={() => void stop()}
                 onCommand={(value) => void runCommand(value)}

@@ -39,6 +39,64 @@ import type {
 
 const isDev = Boolean(process.env.NERO_DEV_SERVER) || !app.isPackaged;
 
+/**
+ * Profile requested by the launcher (`NERO_PROFILE`, or the legacy
+ * `NERO_OFFENSIVE` switch). Mirrors the precedence in `loadConfig` so the
+ * window and the engine agree on which profile is starting.
+ */
+function launchProfile(): 'dev' | 'offensive' | 'defensive' {
+  const raw = process.env.NERO_PROFILE;
+  if (raw === 'dev' || raw === 'offensive' || raw === 'defensive') return raw;
+  const legacy = process.env.NERO_OFFENSIVE;
+  if (legacy !== undefined) {
+    return ['1', 'true', 'yes', 'on'].includes(legacy.toLowerCase()) ? 'offensive' : 'dev';
+  }
+  return 'dev';
+}
+
+/**
+ * Each profile gets its own Chromium user-data directory. Electron keys the
+ * single-instance lock on `userData`, so sharing one directory meant launching
+ * the dev window while an offensive window was open just focused the existing
+ * window instead of opening a second one. Separate directories also keep
+ * per-profile localStorage (theme) and caches apart.
+ */
+function configureUserData(): void {
+  const profile = launchProfile();
+  const base = app.getPath('userData');
+  const target = path.join(base, 'profiles', profile);
+  // setPath throws when the directory does not exist yet.
+  fs.mkdirSync(target, { recursive: true });
+  app.setPath('userData', target);
+}
+
+/**
+ * Window/taskbar icon. electron-builder bakes the icon into packaged builds, so
+ * this only matters when running from the repo, where build/icon.png sits one
+ * level above the bundled main process. A per-profile `icon-<profile>.png`
+ * wins when present.
+ */
+function windowIcon(): string | undefined {
+  const buildDir = path.join(__dirname, '..', 'build');
+  const perProfile = path.join(buildDir, `icon-${launchProfile()}.png`);
+  if (fs.existsSync(perProfile)) return perProfile;
+  const candidate = path.join(buildDir, 'icon.png');
+  return fs.existsSync(candidate) ? candidate : undefined;
+}
+
+/**
+ * On Linux the compositor picks the taskbar icon from the `.desktop` file whose
+ * name matches the window's app_id. Every profile used to report the same
+ * `nero-desktop` id, which matches no installed entry, so all three windows
+ * fell back to whichever icon the shell guessed. Pointing the app at the
+ * profile's own entry (`nero-dev.desktop`, `nero-offensive.desktop`, …) makes
+ * each window show its own icon. Must run before `ready`.
+ */
+function configureDesktopName(): void {
+  if (process.platform !== 'linux') return;
+  app.setDesktopName(`nero-${launchProfile()}.desktop`);
+}
+
 let engine: NeroEngine;
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
@@ -104,6 +162,7 @@ function createWindow(): void {
     minHeight: 640,
     backgroundColor: '#0d0e11',
     title: 'Nero',
+    icon: windowIcon(),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     show: false,
     webPreferences: {
@@ -112,6 +171,9 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: true,
+      // The renderer needs the profile before its first paint so the accent
+      // colour does not flash amber on a dev window.
+      additionalArguments: [`--nero-profile=${engine?.config.profile ?? 'dev'}`],
     },
   });
 
@@ -547,6 +609,12 @@ async function shutdown(): Promise<void> {
   }
 }
 
+// Must run before the single-instance lock: Electron keys that lock on the
+// userData directory, so this is what lets one window per profile coexist.
+configureUserData();
+// Must run before `ready`: the app_id is fixed when the first window maps.
+configureDesktopName();
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -554,7 +622,9 @@ if (!gotLock) {
   app.on('second-instance', () => {
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
     mainWindow.focus();
+    app.focus({ steal: true });
   });
 
   app.on('before-quit', (event) => {

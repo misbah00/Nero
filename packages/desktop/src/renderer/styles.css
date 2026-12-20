@@ -15,7 +15,11 @@
   --accent: #f7a928;
   --accent-soft: #ffcf7a;
   --accent-strong: #e08c0b;
-  --accent-bg: rgba(247, 169, 40, 0.13);
+  /* RGB triplet of --accent, so translucent accents can follow the profile. */
+  --accent-rgb: 247, 169, 40;
+  /* Text colour that stays readable on top of --accent-grad. */
+  --accent-ink: #1a1205;
+  --accent-bg: rgba(var(--accent-rgb), 0.13);
   --green: #7bd88f;
   --red: #ff6b6b;
   --blue: #7aa2f7;
@@ -34,11 +38,22 @@
   --composer-grad: linear-gradient(180deg, #181c26, #12151c);
   --accent-grad: linear-gradient(180deg, #ffbe4d, #f3a018);
   --sidebar-bg: linear-gradient(180deg, #101219, #0c0e13);
-  --glow-amber: rgba(247, 169, 40, 0.07);
+  --glow-accent: rgba(var(--accent-rgb), 0.07);
   --glow-blue: rgba(95, 130, 255, 0.045);
   --scroll-thumb: #2b3140;
   --scroll-thumb-hover: #3a4255;
-  --selection: rgba(247, 169, 40, 0.28);
+  --selection: rgba(var(--accent-rgb), 0.28);
+  /*
+   * Fixed per-profile colours, independent of the active accent. Used by the
+   * conversation dot, which must keep the colour of the profile that created
+   * the session even after the window switches profile.
+   */
+  --profile-dev: #35c8ff;
+  --profile-dev-rgb: 53, 200, 255;
+  --profile-offensive: #ff1f3d;
+  --profile-offensive-rgb: 255, 31, 61;
+  --profile-defensive: #2ee88a;
+  --profile-defensive-rgb: 46, 232, 138;
 }
 
 :root[data-theme='light'] {
@@ -57,7 +72,9 @@
   --accent: #c97e0a;
   --accent-soft: #9f6206;
   --accent-strong: #a86505;
-  --accent-bg: rgba(201, 126, 10, 0.12);
+  --accent-rgb: 201, 126, 10;
+  --accent-ink: #1a1205;
+  --accent-bg: rgba(var(--accent-rgb), 0.12);
   --green: #2f8f4c;
   --red: #d64545;
   --blue: #3a6fd8;
@@ -72,11 +89,97 @@
   --composer-grad: linear-gradient(180deg, #ffffff, #f7f8fb);
   --accent-grad: linear-gradient(180deg, #e39a26, #c97e0a);
   --sidebar-bg: linear-gradient(180deg, #eef1f6, #e9edf3);
-  --glow-amber: rgba(201, 126, 10, 0.08);
+  --glow-accent: rgba(var(--accent-rgb), 0.08);
   --glow-blue: rgba(58, 111, 216, 0.05);
   --scroll-thumb: #c3cad6;
   --scroll-thumb-hover: #aeb7c7;
-  --selection: rgba(201, 126, 10, 0.22);
+  --selection: rgba(var(--accent-rgb), 0.22);
+  /* Fixed per-profile colours, kept legible on light surfaces. */
+  --profile-dev: #0b7fd4;
+  --profile-dev-rgb: 11, 127, 212;
+  --profile-offensive: #e0102f;
+  --profile-offensive-rgb: 224, 16, 47;
+  --profile-defensive: #0f9d58;
+  --profile-defensive-rgb: 15, 157, 88;
+}
+
+/*
+ * Profile accents, so a window's profile is readable at a glance:
+ *   dev       → neon blue
+ *   offensive → neon red
+ *   defensive → neon green
+ * Only the accent family is overridden; surfaces stay as they are.
+ */
+:root[data-profile='dev'] {
+  --accent: #35c8ff;
+  --accent-soft: #8ce4ff;
+  --accent-strong: #0ea5e9;
+  --accent-rgb: 53, 200, 255;
+  --accent-ink: #04121c;
+  --accent-bg: rgba(var(--accent-rgb), 0.14);
+  --accent-grad: linear-gradient(180deg, #6fe0ff, #22b8f5);
+  --glow-accent: rgba(var(--accent-rgb), 0.1);
+  --selection: rgba(var(--accent-rgb), 0.3);
+}
+
+:root[data-profile='dev'][data-theme='light'] {
+  --accent: #0b7fd4;
+  --accent-soft: #0a6bb5;
+  --accent-strong: #08609f;
+  --accent-rgb: 11, 127, 212;
+  --accent-ink: #f2fbff;
+  --accent-bg: rgba(var(--accent-rgb), 0.12);
+  --accent-grad: linear-gradient(180deg, #2f9ae8, #0b7fd4);
+  --glow-accent: rgba(var(--accent-rgb), 0.09);
+  --selection: rgba(var(--accent-rgb), 0.22);
+}
+
+:root[data-profile='offensive'] {
+  --accent: #ff1f3d;
+  --accent-soft: #ff8fa3;
+  --accent-strong: #e00b2e;
+  --accent-rgb: 255, 31, 61;
+  --accent-ink: #1a0206;
+  --accent-bg: rgba(var(--accent-rgb), 0.16);
+  --accent-grad: linear-gradient(180deg, #ff5a70, #ff1f3d);
+  --glow-accent: rgba(var(--accent-rgb), 0.14);
+  --selection: rgba(var(--accent-rgb), 0.32);
+}
+
+:root[data-profile='offensive'][data-theme='light'] {
+  --accent: #e0102f;
+  --accent-soft: #b80c26;
+  --accent-strong: #9c0a20;
+  --accent-rgb: 224, 16, 47;
+  --accent-ink: #fff5f6;
+  --accent-bg: rgba(var(--accent-rgb), 0.12);
+  --accent-grad: linear-gradient(180deg, #f43a55, #e0102f);
+  --glow-accent: rgba(var(--accent-rgb), 0.09);
+  --selection: rgba(var(--accent-rgb), 0.22);
+}
+
+:root[data-profile='defensive'] {
+  --accent: #2ee88a;
+  --accent-soft: #7dffc0;
+  --accent-strong: #10b981;
+  --accent-rgb: 46, 232, 138;
+  --accent-ink: #04140c;
+  --accent-bg: rgba(var(--accent-rgb), 0.14);
+  --accent-grad: linear-gradient(180deg, #6bffb5, #1fd97f);
+  --glow-accent: rgba(var(--accent-rgb), 0.1);
+  --selection: rgba(var(--accent-rgb), 0.3);
+}
+
+:root[data-profile='defensive'][data-theme='light'] {
+  --accent: #0f9d58;
+  --accent-soft: #0b7f47;
+  --accent-strong: #0a6b3c;
+  --accent-rgb: 15, 157, 88;
+  --accent-ink: #f2fff8;
+  --accent-bg: rgba(var(--accent-rgb), 0.12);
+  --accent-grad: linear-gradient(180deg, #2bbd75, #0f9d58);
+  --glow-accent: rgba(var(--accent-rgb), 0.09);
+  --selection: rgba(var(--accent-rgb), 0.22);
 }
 
 * {
@@ -218,6 +321,11 @@ select:focus-visible,
   padding: 0 6px 18px;
 }
 
+/*
+ * The brand mark shows the profile crest: cyan dragon (dev), red demon mask
+ * (offensive), green dragon (defensive). Each crest carries its own artwork, so
+ * the mark drops the accent gradient and only keeps the accent glow.
+ */
 .brand-mark {
   width: 34px;
   height: 34px;
@@ -227,10 +335,13 @@ select:focus-visible,
   align-items: center;
   justify-content: center;
   font-size: 17px;
-  color: #1a1205;
-  background: var(--accent-grad);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: 0 6px 18px rgba(247, 169, 40, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  color: var(--accent-ink);
+  background: var(--bg-raised);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  border: 1px solid rgba(var(--accent-rgb), 0.45);
+  box-shadow: 0 6px 18px rgba(var(--accent-rgb), 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .brand-name {
@@ -264,7 +375,7 @@ select:focus-visible,
 }
 
 .new-chat:hover {
-  border-color: rgba(247, 169, 40, 0.45);
+  border-color: rgba(var(--accent-rgb), 0.45);
   background: var(--bg-hover);
   transform: translateY(-1px);
 }
@@ -312,7 +423,7 @@ select:focus-visible,
 
 .nav-item.active {
   background: linear-gradient(90deg, var(--accent-bg), transparent 130%);
-  border-color: rgba(247, 169, 40, 0.16);
+  border-color: rgba(var(--accent-rgb), 0.16);
   color: var(--accent-soft);
   font-weight: 600;
 }
@@ -411,14 +522,36 @@ select:focus-visible,
   background: var(--faint);
 }
 
+/*
+ * The conversation dot keeps the colour of the profile that created the
+ * session, not the currently active one. The `profile-*` classes read the
+ * fixed `--profile-*` variables so fill and glow both follow the origin while
+ * the rest of the window keeps the active profile's accent.
+ */
+.mode-dot.profile-dev {
+  --dot: var(--profile-dev);
+  --dot-rgb: var(--profile-dev-rgb);
+}
+
+.mode-dot.profile-offensive {
+  --dot: var(--profile-offensive);
+  --dot-rgb: var(--profile-offensive-rgb);
+}
+
+.mode-dot.profile-defensive {
+  --dot: var(--profile-defensive);
+  --dot-rgb: var(--profile-defensive-rgb);
+}
+
 .mode-dot.build {
-  background: var(--accent);
-  box-shadow: 0 0 8px rgba(247, 169, 40, 0.55);
+  background: var(--dot, var(--accent));
+  box-shadow: 0 0 8px rgba(var(--dot-rgb, var(--accent-rgb)), 0.55);
 }
 
 .mode-dot.plan {
-  background: var(--blue);
-  box-shadow: 0 0 8px rgba(122, 162, 247, 0.45);
+  background: transparent;
+  border: 1.5px solid var(--dot, var(--accent));
+  box-shadow: 0 0 8px rgba(var(--dot-rgb, var(--accent-rgb)), 0.45);
 }
 
 .session-main {
@@ -541,7 +674,7 @@ select:focus-visible,
   display: flex;
   flex-direction: column;
   background:
-    radial-gradient(1100px 520px at 88% -12%, var(--glow-amber), transparent 62%),
+    radial-gradient(1100px 520px at 88% -12%, var(--glow-accent), transparent 62%),
     radial-gradient(900px 500px at -5% 110%, var(--glow-blue), transparent 65%),
     var(--bg);
 }
@@ -617,8 +750,8 @@ select:focus-visible,
 
 .mode-switch button.active.build {
   background: var(--accent-grad);
-  color: #1a1205;
-  box-shadow: 0 2px 8px rgba(247, 169, 40, 0.28);
+  color: var(--accent-ink);
+  box-shadow: 0 2px 8px rgba(var(--accent-rgb), 0.28);
 }
 
 .mode-switch button.active.plan {
@@ -649,7 +782,7 @@ select:focus-visible,
 }
 
 .model-select:focus {
-  border-color: rgba(247, 169, 40, 0.55);
+  border-color: rgba(var(--accent-rgb), 0.55);
   box-shadow: 0 0 0 3px var(--accent-bg);
 }
 
@@ -740,6 +873,11 @@ select:focus-visible,
 
 .welcome-mark {
   margin-bottom: 16px;
+  position: relative;
+  display: inline-flex;
+  /* The welcome column is a flex container; without this the wrapper stretches
+     to the full width and the mode badge would sit at the far right edge. */
+  align-self: flex-start;
 }
 
 .welcome-mark-glyph {
@@ -750,10 +888,43 @@ select:focus-visible,
   align-items: center;
   justify-content: center;
   font-size: 21px;
-  color: #1a1205;
+  color: var(--accent-ink);
+  background-color: var(--bg-raised);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  border: 1px solid rgba(var(--accent-rgb), 0.45);
+  box-shadow: 0 12px 34px rgba(var(--accent-rgb), 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+/*
+ * The mode badge sits on the crest corner so the welcome screen shows both
+ * dimensions at once: the role crest (profile artwork) and how much Nero may
+ * do on its own. Build is a filled accent chip; Plan is a hollow ring.
+ */
+.welcome-mark-mode {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--accent-ink);
   background: var(--accent-grad);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: 0 12px 34px rgba(247, 169, 40, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  border: 1px solid var(--bg);
+  box-shadow: 0 4px 12px rgba(var(--accent-rgb), 0.35);
+}
+
+.welcome-mark.plan .welcome-mark-mode {
+  color: var(--accent);
+  background: var(--bg);
+  border: 1px solid rgba(var(--accent-rgb), 0.55);
+  box-shadow: none;
 }
 
 .welcome-eyebrow {
@@ -802,7 +973,7 @@ select:focus-visible,
 }
 
 .suggestion:hover {
-  border-color: rgba(247, 169, 40, 0.4);
+  border-color: rgba(var(--accent-rgb), 0.4);
   background: var(--bg-hover);
   box-shadow: var(--shadow-soft);
   transform: translateY(-2px);
@@ -896,8 +1067,8 @@ select:focus-visible,
 .nero-avatar {
   background: var(--accent-bg);
   color: var(--accent);
-  border: 1px solid rgba(247, 169, 40, 0.28);
-  box-shadow: 0 0 18px rgba(247, 169, 40, 0.08);
+  border: 1px solid rgba(var(--accent-rgb), 0.28);
+  box-shadow: 0 0 18px rgba(var(--accent-rgb), 0.08);
 }
 
 .message.user {
@@ -1066,7 +1237,7 @@ select:focus-visible,
 }
 
 .composer-shell:focus-within {
-  border-color: rgba(247, 169, 40, 0.5);
+  border-color: rgba(var(--accent-rgb), 0.5);
   box-shadow: 0 0 0 3px var(--accent-bg), var(--shadow);
 }
 
@@ -1208,7 +1379,7 @@ select:focus-visible,
 
 .attachment-button:hover:not(:disabled) {
   color: var(--accent);
-  border-color: rgba(247, 169, 40, 0.35);
+  border-color: rgba(var(--accent-rgb), 0.35);
   background: var(--accent-bg);
 }
 
@@ -1251,7 +1422,7 @@ select:focus-visible,
   padding: 3px 8px;
   border-radius: 6px;
   background: var(--accent-bg);
-  border: 1px solid rgba(247, 169, 40, 0.18);
+  border: 1px solid rgba(var(--accent-rgb), 0.18);
   color: var(--accent-soft);
 }
 
@@ -1293,15 +1464,15 @@ select:focus-visible,
 .button.primary {
   background: var(--accent-grad);
   border-color: transparent;
-  color: #1a1205;
+  color: var(--accent-ink);
   font-weight: 700;
-  box-shadow: 0 4px 14px rgba(247, 169, 40, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  box-shadow: 0 4px 14px rgba(var(--accent-rgb), 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 .button.primary:hover:not(:disabled) {
   background: var(--accent-grad);
   border-color: transparent;
-  color: #1a1205;
+  color: var(--accent-ink);
   filter: brightness(1.06);
 }
 
@@ -1662,7 +1833,7 @@ select:focus-visible,
 .card select:focus,
 .form-grid label input:focus,
 .form-grid label select:focus {
-  border-color: rgba(247, 169, 40, 0.5);
+  border-color: rgba(var(--accent-rgb), 0.5);
   box-shadow: 0 0 0 3px var(--accent-bg);
 }
 
@@ -2048,7 +2219,7 @@ select:focus-visible,
 }
 
 .chip.active {
-  border-color: rgba(247, 169, 40, 0.5);
+  border-color: rgba(var(--accent-rgb), 0.5);
   background: var(--accent-bg);
   color: var(--accent-soft);
 }
@@ -2347,7 +2518,7 @@ kbd {
   padding: 5px 8px;
   border-radius: 8px;
   background: var(--accent-bg);
-  border: 1px solid rgba(247, 169, 40, 0.16);
+  border: 1px solid rgba(var(--accent-rgb), 0.16);
 }
 
 .context-skill {
@@ -2398,7 +2569,7 @@ kbd {
 }
 
 .reasoning-card {
-  border: 1px solid rgba(247, 169, 40, 0.2);
+  border: 1px solid rgba(var(--accent-rgb), 0.2);
   border-radius: 10px;
   background: linear-gradient(180deg, var(--accent-bg), transparent);
   padding: 9px 12px;
@@ -2443,7 +2614,7 @@ kbd {
 }
 
 .plan-card {
-  border: 1px solid rgba(247, 169, 40, 0.24);
+  border: 1px solid rgba(var(--accent-rgb), 0.24);
   background: linear-gradient(180deg, var(--accent-bg), transparent);
   border-radius: var(--radius);
   padding: 12px 15px;

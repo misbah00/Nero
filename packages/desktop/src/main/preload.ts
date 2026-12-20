@@ -4,6 +4,7 @@ import type {
   BrowserSettings,
   GeneralSettingsPatch,
   Mode,
+  Profile,
   ProviderSettings,
   SearchSettings,
   VisionSettings,
@@ -19,7 +20,19 @@ import type {
   SkillImportRequest,
 } from '../shared/ipc';
 
+/**
+ * The main process passes the active profile as `--nero-profile=<name>` so the
+ * renderer can pick its accent before the first paint. Anything unexpected
+ * falls back to 'dev', which is also the config default.
+ */
+function readInitialProfile(): Profile {
+  const flag = process.argv.find((arg) => arg.startsWith('--nero-profile='));
+  const value = flag?.slice('--nero-profile='.length);
+  return value === 'offensive' || value === 'defensive' ? value : 'dev';
+}
+
 const bridge: NeroBridge = {
+  initialProfile: readInitialProfile(),
   status: () => ipcRenderer.invoke(IPC.status),
   config: () => ipcRenderer.invoke(IPC.config),
   setModel: (selection: string) => ipcRenderer.invoke(IPC.setModel, selection),

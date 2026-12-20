@@ -15,6 +15,11 @@ try {
   document.documentElement.setAttribute('data-theme', 'dark');
 }
 
+// The profile drives the accent colour (dev = neon blue). The main process
+// hands it over through the preload bridge so the first paint is already
+// correct; App keeps it in sync when the profile changes at runtime.
+document.documentElement.setAttribute('data-profile', window.nero?.initialProfile ?? 'dev');
+
 const container = document.getElementById('root');
 if (!container) throw new Error('Root element not found');
 createRoot(container).render(

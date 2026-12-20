@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { Mode } from '@nero/core';
+import type { Mode, Profile } from '@nero/core';
 import type { PickedAttachment } from '../../shared/ipc';
 import type { UiAttachment, UiMessage } from '../App';
 import { Markdown } from '../components/Markdown';
+import { BRAND_ART } from '../components/brand';
+import { welcomeCopy } from '../welcome-copy';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -49,21 +51,6 @@ function AttachmentChips(props: {
     </div>
   );
 }
-
-const SUGGESTIONS = [
-  {
-    title: 'Understand this repo',
-    prompt: 'Give me a concise architecture overview of this workspace: entry points, main modules, data flow and where I should start reading.',
-  },
-  {
-    title: 'Fix a failing test',
-    prompt: 'Find the failing tests in this workspace, diagnose the root cause and fix them. Run the tests again to verify.',
-  },
-  {
-    title: 'Build a feature',
-    prompt: 'Look at the repository structure and conventions, then propose and implement the next most useful improvement. Keep it focused and verify it.',
-  },
-];
 
 const COMMANDS: Array<{ name: string; description: string }> = [
   { name: '/new', description: 'Start a new conversation' },
@@ -169,6 +156,7 @@ export function ChatView(props: {
   messages: UiMessage[];
   busy: boolean;
   mode: Mode;
+  profile: Profile;
   onSend: (value: string, attachments: PickedAttachment[]) => void;
   onStop: () => void;
   onCommand: (value: string) => void;
@@ -182,6 +170,7 @@ export function ChatView(props: {
   const [dragging, setDragging] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const copy = welcomeCopy(props.profile, props.mode);
 
   function addAttachments(incoming: PickedAttachment[]): void {
     setAttachError(null);
@@ -290,15 +279,27 @@ export function ChatView(props: {
     <div className="chat">
       {props.messages.length === 0 ? (
         <div className="welcome">
-          <div className="welcome-mark"><span className="welcome-mark-glyph">◆</span></div>
-          <div className="welcome-eyebrow">Nero workspace · {props.mode === 'plan' ? 'Plan mode' : 'Build mode'}</div>
-          <h1>What are we building today?</h1>
-          <p className="welcome-sub">
-            Nero reads the workspace, remembers across sessions and writes real code.
-            {props.mode === 'plan' ? ' Plan mode is read-only until you approve a change.' : ' Build mode has full autonomy.'}
-          </p>
+          <div
+            className={`welcome-mark ${props.mode === 'plan' ? 'plan' : 'build'}`}
+            role="img"
+            aria-label={`Nero ${props.profile} crest, ${props.mode} mode`}
+            title={`${props.profile} profile · ${props.mode} mode`}
+          >
+            <span
+              className="welcome-mark-glyph"
+              style={{ backgroundImage: `url(${BRAND_ART[props.profile]})` }}
+            />
+            <span className="welcome-mark-mode" aria-hidden="true">
+              {props.mode === 'plan' ? '◇' : '▲'}
+            </span>
+          </div>
+          <div className="welcome-eyebrow">
+            {copy.workspace} · {copy.eyebrow}
+          </div>
+          <h1>{copy.title}</h1>
+          <p className="welcome-sub">{copy.subtitle}</p>
           <div className="suggestions">
-            {SUGGESTIONS.map((suggestion, index) => (
+            {copy.suggestions.map((suggestion, index) => (
               <button
                 key={suggestion.title}
                 className="suggestion"
