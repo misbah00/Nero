@@ -22,6 +22,7 @@ import type {
   Mode,
   ModelSelection,
   NeroConfig,
+  Profile,
   ProfileScope,
   Schedule,
   SearchSettings,
@@ -548,11 +549,16 @@ export class NeroEngine {
     return listOpenAICompatibleModels(baseUrl, apiKey, settings?.headers ?? {});
   }
 
-  createSession(options: { title?: string; mode?: Mode; workspace?: string; id?: string } = {}): Session {
+  createSession(
+    options: { title?: string; mode?: Mode; workspace?: string; id?: string; profile?: Profile } = {},
+  ): Session {
     return this.sessions.create({
       title: options.title ?? 'New conversation',
       workspace: options.workspace ?? this.paths.workspace,
       mode: options.mode ?? this.config.mode,
+      // Fixed at creation: the sidebar dot must keep the colour of the role
+      // that started this conversation even after the active profile changes.
+      profile: options.profile ?? this.config.profile,
       id: options.id,
     });
   }

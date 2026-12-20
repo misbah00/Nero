@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   title TEXT NOT NULL,
   workspace TEXT NOT NULL,
   mode TEXT NOT NULL DEFAULT 'build',
+  profile TEXT,
   skill_ids TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -168,6 +169,7 @@ export class NeroDatabase {
       }
     };
     addColumn('sessions', 'skill_ids', `TEXT NOT NULL DEFAULT '[]'`);
+    addColumn('sessions', 'profile', 'TEXT');
     addColumn('messages', 'attachments', 'TEXT');
     addColumn('skills', 'enabled', 'INTEGER NOT NULL DEFAULT 1');
     addColumn('skills', 'origin', 'TEXT');

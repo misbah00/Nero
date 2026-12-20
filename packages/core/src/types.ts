@@ -457,6 +457,12 @@ export interface Session {
   title: string;
   workspace: string;
   mode: Mode;
+  /**
+   * Profile the session was created in. Fixed at creation so the conversation
+   * list keeps showing which role started it even after the active profile
+   * changes. Absent for rows created before profiles were recorded.
+   */
+  profile?: Profile;
   createdAt: string;
   updatedAt: string;
   messageCount?: number;

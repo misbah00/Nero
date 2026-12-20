@@ -1,4 +1,4 @@
-import type { ChatMessage, Mode, Session, StoredMessage } from '../types.js';
+import type { ChatMessage, Mode, Profile, Session, StoredMessage } from '../types.js';
 import { newId, newSessionId } from '../util/ids.js';
 import type { NeroDatabase } from './database.js';
 
@@ -7,6 +7,7 @@ interface SessionRow {
   title: string;
   workspace: string;
   mode: string;
+  profile: string | null;
   skill_ids: string;
   created_at: string;
   updated_at: string;
@@ -27,6 +28,10 @@ interface MessageRow {
   created_at: string;
 }
 
+function rowToProfile(value: string | null | undefined): Profile | undefined {
+  return value === 'dev' || value === 'offensive' || value === 'defensive' ? value : undefined;
+}
+
 function rowToSession(row: SessionRow): Session {
   let skillIds: string[] = [];
   try {
@@ -40,6 +45,7 @@ function rowToSession(row: SessionRow): Session {
     title: row.title,
     workspace: row.workspace,
     mode: (row.mode === 'plan' ? 'plan' : 'build') as Mode,
+    profile: rowToProfile(row.profile),
     skillIds,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -84,6 +90,8 @@ export interface CreateSessionInput {
   title?: string;
   workspace: string;
   mode?: Mode;
+  /** Profile active when the session starts; defaults to `dev`. */
+  profile?: Profile;
   id?: string;
 }
 
@@ -97,17 +105,19 @@ export class SessionStore {
       title: input.title?.trim() || 'New conversation',
       workspace: input.workspace,
       mode: input.mode ?? 'build',
+      profile: input.profile,
       skillIds: [],
       createdAt: now,
       updatedAt: now,
     };
     this.db.run(
-      `INSERT INTO sessions (id, title, workspace, mode, skill_ids, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO sessions (id, title, workspace, mode, profile, skill_ids, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       session.id,
       session.title,
       session.workspace,
       session.mode,
+      session.profile ?? null,
       JSON.stringify(session.skillIds),
       session.createdAt,
       session.updatedAt,

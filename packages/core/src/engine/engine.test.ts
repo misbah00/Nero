@@ -331,4 +331,66 @@ describe('NeroEngine', () => {
       await engine.dispose();
     }
   });
+
+  it('records the creating profile on a session and never rewrites it', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-ws-');
+    const engine = await NeroEngine.create({
+      home,
+      workspace,
+      env: {},
+      loadEnvFiles: false,
+      loggerStderr: false,
+    });
+
+    try {
+      const devSession = engine.createSession({ mode: 'build' });
+      expect(devSession.profile).toBe('dev');
+
+      engine.updateGeneralSettings({ profile: 'offensive' });
+      const offensiveSession = engine.createSession({ mode: 'build' });
+      expect(offensiveSession.profile).toBe('offensive');
+
+      engine.updateGeneralSettings({ profile: 'defensive' });
+      const defensiveSession = engine.createSession({ mode: 'plan' });
+      expect(defensiveSession.profile).toBe('defensive');
+
+      // Switching the active profile must not recolour old conversations: each
+      // session keeps the profile it was created in.
+      engine.updateGeneralSettings({ profile: 'dev' });
+      const byId = new Map(engine.listSessions().map((session) => [session.id, session]));
+      expect(byId.get(devSession.id)?.profile).toBe('dev');
+      expect(byId.get(offensiveSession.id)?.profile).toBe('offensive');
+      expect(byId.get(defensiveSession.id)?.profile).toBe('defensive');
+      expect(engine.getSession(offensiveSession.id)?.profile).toBe('offensive');
+
+      // Changing a session's mode also leaves its origin profile alone.
+      engine.setSessionMode(offensiveSession.id, 'plan');
+      expect(engine.getSession(offensiveSession.id)).toMatchObject({ mode: 'plan', profile: 'offensive' });
+    } finally {
+      await engine.dispose();
+    }
+  });
+
+  it('treats a session row without a recorded profile as unknown', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-ws-');
+    const engine = await NeroEngine.create({
+      home,
+      workspace,
+      env: {},
+      loadEnvFiles: false,
+      loggerStderr: false,
+    });
+
+    try {
+      const session = engine.createSession({ mode: 'build' });
+      // Simulate a row written before profiles were stored on sessions.
+      engine.sessions.db.run('UPDATE sessions SET profile = NULL WHERE id = ?', session.id);
+      expect(engine.getSession(session.id)?.profile).toBeUndefined();
+      expect(engine.listSessions().find((entry) => entry.id === session.id)?.profile).toBeUndefined();
+    } finally {
+      await engine.dispose();
+    }
+  });
 });

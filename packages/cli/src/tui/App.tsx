@@ -13,6 +13,7 @@ import {
   tailLines,
 } from '@nero/core';
 import { palette } from './Markdown.js';
+import { applyProfilePalette } from './palette.js';
 import {
   ApprovalPanel,
   CommandPalette,
@@ -92,9 +93,12 @@ function Scrollbar({
 const TranscriptItem = React.memo(function TranscriptItem({
   item,
   width,
+  accent,
 }: {
   item: StaticItem;
   width: number;
+  /** Part of the memo key so a profile accent switch repaints old items. */
+  accent: string;
 }): React.ReactElement {
   return (
     <Box flexShrink={0} flexDirection="column">
@@ -116,6 +120,8 @@ interface TranscriptViewProps {
   contentHeight: number;
   workspace: string;
   palette: typeof import('./Markdown.js').palette;
+  /** Current accent hex; a primitive so a profile switch invalidates the memo. */
+  accent: string;
 }
 
 const TranscriptView = React.memo(function TranscriptView({
@@ -131,6 +137,7 @@ const TranscriptView = React.memo(function TranscriptView({
   contentHeight,
   workspace,
   palette: p,
+  accent,
 }: TranscriptViewProps): React.ReactElement {
   const allItems = liveItem ? [...items, liveItem] : items;
   const effectiveTop = following ? maxScroll : Math.min(scrollTop, maxScroll);
@@ -161,7 +168,7 @@ const TranscriptView = React.memo(function TranscriptView({
             <Welcome workspace={workspace} width={chatWidth} />
           ) : (
             renderedItems.map((item) => (
-              <TranscriptItem key={item.id} item={item} width={chatWidth} />
+              <TranscriptItem key={item.id} item={item} width={chatWidth} accent={accent} />
             ))
           )}
           {activeTool && !approval ? (
@@ -330,6 +337,10 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const width = Math.max(30, columns);
   const height = Math.max(12, rows);
   const pageStep = Math.max(3, height - 13);
+
+  // The profile picks the accent colour (dev = neon blue). Idempotent and
+  // cheap, so it runs on every render and follows a /profile switch.
+  applyProfilePalette(engine.config.profile);
 
   const boot = useRef<{
     session: Session;
@@ -2060,6 +2071,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
           contentHeight={contentHeight}
           workspace={session.workspace}
           palette={palette}
+          accent={palette.accent}
         />
 
         <Box height={dockHeight} flexShrink={0} width={mainWidth} flexDirection="column" overflow="hidden">
