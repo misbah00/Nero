@@ -40,11 +40,17 @@ import type {
 const isDev = Boolean(process.env.NERO_DEV_SERVER) || !app.isPackaged;
 
 /**
- * Profile requested by the launcher (`NERO_PROFILE`, or the legacy
- * `NERO_OFFENSIVE` switch). Mirrors the precedence in `loadConfig` so the
- * window and the engine agree on which profile is starting.
+ * Profile requested by the launcher: `--profile=<name>` on the command line,
+ * then `NERO_PROFILE`, then the legacy `NERO_OFFENSIVE` switch. The flag exists
+ * because a Windows shortcut cannot set environment variables, so the per
+ * profile `.lnk` files pass the profile as an argument instead. Mirrors the
+ * precedence in `loadConfig` so the window and the engine agree on which
+ * profile is starting.
  */
 function launchProfile(): 'dev' | 'offensive' | 'defensive' {
+  const flag = process.argv.find((arg) => arg.startsWith('--profile='));
+  const fromFlag = flag?.slice('--profile='.length);
+  if (fromFlag === 'dev' || fromFlag === 'offensive' || fromFlag === 'defensive') return fromFlag;
   const raw = process.env.NERO_PROFILE;
   if (raw === 'dev' || raw === 'offensive' || raw === 'defensive') return raw;
   const legacy = process.env.NERO_OFFENSIVE;
@@ -582,7 +588,12 @@ function registerIpc(): void {
 
 async function bootstrap(): Promise<void> {
   Menu.setApplicationMenu(null);
-  const current = await NeroEngine.create({ loggerStderr: isDev });
+  // The engine reads the profile from the environment, so a `--profile=` flag
+  // has to be folded in here or the window and the engine would disagree.
+  const current = await NeroEngine.create({
+    loggerStderr: isDev,
+    env: { ...process.env, NERO_PROFILE: launchProfile() },
+  });
   engine = current;
 
   if (current.config.scheduler.enabled) {

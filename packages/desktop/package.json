@@ -42,7 +42,19 @@
     },
     "files": ["dist/**/*", "dist-electron/**/*", "package.json"],
     "mac": { "category": "public.app-category.developer-tools", "target": ["dmg", "zip"] },
-    "win": { "target": ["nsis"] },
+    "win": {
+      "target": ["nsis"],
+      "extraResources": [
+        { "from": "build/icon-dev.ico", "to": "icon-dev.ico" },
+        { "from": "build/icon-offensive.ico", "to": "icon-offensive.ico" },
+        { "from": "build/icon-defensive.ico", "to": "icon-defensive.ico" }
+      ]
+    },
+    "nsis": {
+      "include": "build/installer.nsh",
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": false
+    },
     "linux": { "category": "Development", "target": ["AppImage", "deb"] }
   }
 }
