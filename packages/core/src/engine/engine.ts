@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { CronPattern } from 'croner';
 import type {
   AgentEvent,
@@ -155,20 +154,31 @@ export interface EngineStatus {
 
 /**
  * Single source of truth for Nero's version: the @nero/core package.json.
- * Built output lives in dist/engine/, so resolve ../package.json from this file.
+ *
+ * Must work in ESM (dist/engine/engine.js), CJS bundles produced by esbuild
+ * (dist-electron/main.cjs), and inside Electron's app.asar. Avoid import.meta
+ * because esbuild stubs it to `{}` in CJS output, and never throw at import
+ * time so the desktop shell cannot be bricked by a missing package manifest.
  */
 export const NERO_VERSION: string = (() => {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [path.resolve(here, '../package.json'), path.resolve(here, '../../package.json')];
-  for (const candidate of candidates) {
+  const roots = [
+    process.env.NERO_VERSION_FILE,
+    typeof __dirname !== 'undefined' ? path.resolve(__dirname, '../package.json') : undefined,
+    typeof __dirname !== 'undefined' ? path.resolve(__dirname, '../../package.json') : undefined,
+    path.resolve(process.cwd(), 'packages/core/package.json'),
+    path.resolve(process.cwd(), 'package.json'),
+  ].filter((value): value is string => Boolean(value));
+  for (const candidate of roots) {
     try {
-      const pkg = JSON.parse(readFileSync(candidate, 'utf8')) as { version?: string };
-      if (pkg.version) return pkg.version;
+      const pkg = JSON.parse(readFileSync(candidate, 'utf8')) as { name?: string; version?: string };
+      if (pkg.version && (!pkg.name || pkg.name === '@nero/core' || pkg.name === 'nero' || pkg.name === '@nero/desktop')) {
+        return pkg.version;
+      }
     } catch {
       // try next candidate
     }
   }
-  throw new Error('Could not read @nero/core version from package.json');
+  return '0.0.0';
 })();
 
 function normalizeApproval(value: boolean | ApprovalDecision): ApprovalDecision {
