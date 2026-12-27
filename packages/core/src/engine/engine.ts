@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CronPattern } from 'croner';
 import type {
   AgentEvent,
@@ -151,7 +153,23 @@ export interface EngineStatus {
   paths: NeroPaths;
 }
 
-export const NERO_VERSION = '0.1.0';
+/**
+ * Single source of truth for Nero's version: the @nero/core package.json.
+ * Built output lives in dist/engine/, so resolve ../package.json from this file.
+ */
+export const NERO_VERSION: string = (() => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [path.resolve(here, '../package.json'), path.resolve(here, '../../package.json')];
+  for (const candidate of candidates) {
+    try {
+      const pkg = JSON.parse(readFileSync(candidate, 'utf8')) as { version?: string };
+      if (pkg.version) return pkg.version;
+    } catch {
+      // try next candidate
+    }
+  }
+  throw new Error('Could not read @nero/core version from package.json');
+})();
 
 function normalizeApproval(value: boolean | ApprovalDecision): ApprovalDecision {
   return typeof value === 'boolean' ? { approved: value, scope: 'once' } : { ...value, scope: value.scope ?? 'once' };

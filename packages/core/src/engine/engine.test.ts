@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { NeroEngine } from '../engine/engine.js';
+import { NERO_VERSION, NeroEngine } from '../engine/engine.js';
 
 const tempDirs: string[] = [];
 
@@ -26,7 +26,7 @@ describe('NeroEngine', () => {
       const status = engine.getStatus();
       expect(status.home).toBe(path.resolve(home));
       expect(status.workspace).toBe(path.resolve(workspace));
-      expect(status.version).toBe('0.1.0');
+      expect(status.version).toBe(NERO_VERSION);
       expect(status.browser.enabled).toBe(true);
       expect(status.browser.running).toBe(false);
       expect(status.vision.enabled).toBe(true);
