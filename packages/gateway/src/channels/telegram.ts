@@ -81,7 +81,7 @@ export class TelegramAdapter {
           '/schedules — list scheduled tasks\n' +
           '/stop — cancel the running task\n\n' +
           'In plan mode Nero reads and analyses only; writes and commands ask for approval. Reply yes/no to approve.\n\n' +
-          'Send an image, PDF or text/code file (with an optional caption) to analyze it.',
+          'Send an image, PDF, DOCX, XLSX or text/code file (with an optional caption) to analyze it.',
       );
     });
 
@@ -289,6 +289,7 @@ export class TelegramAdapter {
       let lastEdit = 0;
       const startedAt = Date.now();
       let preview = '';
+      let previewAtTool = '';
 
       const reply = await collectChat({
         engine: this.options.engine,
@@ -302,9 +303,12 @@ export class TelegramAdapter {
         attachments,
         onEvent: (event) => {
           if (event.type === 'tool-start') {
+            previewAtTool = preview;
             toolNames.push(event.name);
           } else if (event.type === 'text-delta') {
             preview += event.text;
+          } else if (event.type === 'stream-reset') {
+            preview = previewAtTool;
           }
           const now = Date.now();
           if (statusMessageId && now - lastEdit > 2400) {

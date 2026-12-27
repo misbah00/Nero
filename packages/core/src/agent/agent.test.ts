@@ -404,6 +404,90 @@ describe('agent mode enforcement', () => {
   });
 });
 
+describe('provider retries', () => {
+  it('emits stream-reset before retrying so partial deltas are not duplicated', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-agent-ws-');
+    vi.stubGlobal(
+      'fetch',
+      mockProvider([
+        // First attempt streams a partial reply, then fails with a retryable error.
+        () => sse([text('Draft answer. '), { error: { message: 'Provider stream error' } }]),
+        // Retry starts from scratch and completes the reply.
+        () => sse([text('Draft answer. Final.'), finish('stop')]),
+      ]),
+    );
+
+    const engine = await createEngine(home, workspace);
+    try {
+      const session = engine.createSession({ mode: 'build', workspace });
+      const events = await collect(
+        engine.chat('Answer me', {
+          sessionId: session.id,
+          learn: false,
+          approve: async () => true,
+        }),
+      );
+
+      const resetIndex = events.findIndex((event) => event.type === 'stream-reset');
+      expect(resetIndex).toBeGreaterThanOrEqual(0);
+      expect(events[resetIndex]).toMatchObject({ type: 'stream-reset', attempt: 1 });
+      expect(events.some((event) => event.type === 'error')).toBe(false);
+
+      // Deltas the UI would keep: everything after the reset replaces the draft.
+      const before = events
+        .slice(0, resetIndex)
+        .filter((event): event is Extract<AgentEvent, { type: 'text-delta' }> => event.type === 'text-delta')
+        .map((event) => event.text)
+        .join('');
+      const after = events
+        .slice(resetIndex + 1)
+        .filter((event): event is Extract<AgentEvent, { type: 'text-delta' }> => event.type === 'text-delta')
+        .map((event) => event.text)
+        .join('');
+      expect(before).toBe('Draft answer. ');
+      expect(after).toBe('Draft answer. Final.');
+      expect(after).not.toContain('Draft answer. Draft');
+
+      // The persisted transcript holds the final reply once.
+      const stored = engine.getMessages(session.id).filter((message) => message.role === 'assistant');
+      expect(stored).toHaveLength(1);
+      expect(stored[0]?.content).toBe('Draft answer. Final.');
+    } finally {
+      await engine.dispose();
+    }
+  });
+
+  it('does not emit stream-reset when the failed attempt produced no output', async () => {
+    const home = tempDir();
+    const workspace = tempDir('nero-agent-ws-');
+    vi.stubGlobal(
+      'fetch',
+      mockProvider([
+        () => sse([{ error: { message: 'Provider stream error' } }]),
+        () => sse([text('Clean retry.'), finish('stop')]),
+      ]),
+    );
+
+    const engine = await createEngine(home, workspace);
+    try {
+      const session = engine.createSession({ mode: 'build', workspace });
+      const events = await collect(
+        engine.chat('Answer me', {
+          sessionId: session.id,
+          learn: false,
+          approve: async () => true,
+        }),
+      );
+      expect(events.some((event) => event.type === 'stream-reset')).toBe(false);
+      const done = events.find((event) => event.type === 'done');
+      expect(done).toMatchObject({ type: 'done', content: 'Clean retry.' });
+    } finally {
+      await engine.dispose();
+    }
+  });
+});
+
 describe('message attachments', () => {
   it('extracts files, persists metadata and sends only text context to the model', async () => {
     const home = tempDir();

@@ -1,6 +1,6 @@
 {
   "name": "@nero/gateway",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Nero messaging gateway: Telegram, Discord, HTTP API and the 24/7 scheduler host.",
   "license": "MIT",
   "type": "module",
@@ -15,7 +15,7 @@
     "node": ">=22.13.0"
   },
   "dependencies": {
-    "@nero/core": "0.1.0",
+    "@nero/core": "0.2.0",
     "discord.js": "^14.28.1",
     "grammy": "^1.48.0"
   },

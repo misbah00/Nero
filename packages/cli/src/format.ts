@@ -91,6 +91,11 @@ export function printEvent(event: AgentEvent, options: { json?: boolean } = {}):
     case 'reasoning-delta':
       if (process.env.NERO_SHOW_REASONING === '1') process.stderr.write(pc.dim(event.text));
       break;
+    case 'stream-reset':
+      // Headless stdout cannot retract already-printed deltas; note the retry
+      // on stderr so the second copy is not mistaken for a duplicated answer.
+      process.stderr.write(`${pc.dim('·')} ${pc.dim(`provider stream reset after attempt ${event.attempt}`)}\n`);
+      break;
     case 'tool-start':
       printToolStart(event);
       break;

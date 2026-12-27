@@ -10,6 +10,7 @@ import {
   type Session,
   type StoredMessage,
   humanizeCron,
+  splitPlanSection,
   tailLines,
 } from '@nero/core';
 import { palette } from './Markdown.js';
@@ -408,6 +409,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
   const busyRef = useRef(false);
   const liveTextRef = useRef('');
   const liveReasoningRef = useRef('');
+  const planEmittedRef = useRef(false);
   const liveFlushTimer = useRef<NodeJS.Timeout | null>(null);
   const reasoningFlushTimer = useRef<NodeJS.Timeout | null>(null);
   const activeToolRef = useRef<{ name: string; args: string } | null>(null);
@@ -646,7 +648,13 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
       clearTimeout(reasoningFlushTimer.current);
       reasoningFlushTimer.current = null;
     }
-    const text = liveTextRef.current.trim();
+    let text = liveTextRef.current.trim();
+    if (text && planEmittedRef.current) {
+      // The plan card already shows these steps; drop the inline copy so the
+      // same list is not printed twice in the transcript.
+      text = splitPlanSection(text).body;
+      planEmittedRef.current = false;
+    }
     if (text) addItem({ type: 'assistant', text });
     liveTextRef.current = '';
     liveReasoningRef.current = '';
@@ -1467,6 +1475,7 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
     setBusy(true);
     setActiveTool(null);
     activeToolRef.current = null;
+    planEmittedRef.current = false;
     setLive('', '');
     scrollToBottom();
     const controller = new AbortController();
@@ -1497,6 +1506,12 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
           case 'reasoning-delta':
             if (engine.config.ui.showReasoning) appendLive(event.text, true);
             break;
+          case 'stream-reset':
+            // A provider attempt failed after emitting partial output and is
+            // being retried from scratch; drop the stale buffer so the retry
+            // does not render as a second copy of the same reply.
+            setLive('', '');
+            break;
           case 'tool-start': {
             commitLive();
             const activity = { name: event.name, args: summarizeToolArgs(event.name, event.args) };
@@ -1518,9 +1533,14 @@ export function Tui({ engine, initialSessionId, initialMode, initialModel }: Tui
             setActiveTool(null);
             break;
           }
-          case 'plan':
+          case 'plan': {
+            planEmittedRef.current = true;
+            const rawLive = liveTextRef.current.trim();
+            const body = rawLive ? splitPlanSection(rawLive).body : '';
+            if (body !== rawLive) setLive(body, liveReasoningRef.current);
             addItem({ type: 'plan', steps: event.steps, mode: event.mode });
             break;
+          }
           case 'notice':
             addItem({ type: 'notice', text: event.message });
             break;

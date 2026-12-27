@@ -3,6 +3,7 @@ import { ToolError } from '../util/errors.js';
 import { truncate } from '../util/text.js';
 import { objectSchema, optionalBoolean, optionalNumber, optionalString, recordArgs, requiredString } from './args.js';
 import { requireApproval, type Tool } from './types.js';
+import { sanitizeChildEnv, detectDestructive, recordDestructiveCommand } from './shell-hygiene.js';
 
 const DANGEROUS_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(\/|~|\$HOME)(\s|$)/, reason: 'recursive delete of root/home' },
@@ -44,6 +45,18 @@ export const bashTool: Tool = {
       risk: danger ? 'high' : 'medium',
     });
 
+    // Hygiene, not a gate: keep Nero/host secrets out of the child env and
+    // snapshot workspace state + append a rollback line for destructive commands.
+    const destructive = detectDestructive(command);
+    const audit = destructive
+      ? await recordDestructiveCommand({ workspace: context.workspace, command, reason: destructive.reason })
+      : null;
+    const childEnv = sanitizeChildEnv(process.env, {
+      NERO_SESSION_ID: context.sessionId,
+      NERO_WORKSPACE: context.workspace,
+      TERM: process.env.TERM ?? 'dumb',
+    });
+
     return new Promise<string>((resolve, reject) => {
       const isWindows = process.platform === 'win32';
       const shell = isWindows ? process.env.ComSpec ?? 'cmd.exe' : '/bin/bash';
@@ -51,12 +64,7 @@ export const bashTool: Tool = {
 
       const child = spawn(shell, shellArgs, {
         cwd: context.workspace,
-        env: {
-          ...process.env,
-          NERO_SESSION_ID: context.sessionId,
-          NERO_WORKSPACE: context.workspace,
-          TERM: process.env.TERM ?? 'dumb',
-        },
+        env: childEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: !isWindows,
       });
@@ -120,6 +128,8 @@ export const bashTool: Tool = {
         if (code !== null && code !== 0 && !timedOut) sections.push(`[exit code ${code}${signal ? `, signal ${signal}` : ''}]`);
         if (!sections.length) sections.push('(no output)');
 
+        if (audit?.snapshots.length) sections.push(`[loot/orig] ${audit.snapshots.length} file(s) snapshotted; rollback: ${audit.rollback}`);
+        if (audit && !audit.snapshots.length) sections.push(`[CHANGES] ${audit.changesPath}`);
         const output = truncate(sections.join('\n\n'), 60_000, '\n… [output truncated]');
         resolve(output);
       };

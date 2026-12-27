@@ -272,6 +272,15 @@ describe('NeroEngine', () => {
         profile: 'defensive',
         offensive: { enabled: false },
       });
+
+      // Answer style is persisted alongside the other general settings.
+      engine.updateGeneralSettings({ verbosity: 'concise' });
+      expect(engine.config.verbosity).toBe('concise');
+      expect(JSON.parse(readFileSync(engine.paths.configFile, 'utf8'))).toMatchObject({
+        verbosity: 'concise',
+      });
+      engine.updateGeneralSettings({ verbosity: 'normal' });
+      expect(engine.config.verbosity).toBe('normal');
     } finally {
       await engine.dispose();
     }

@@ -233,6 +233,7 @@ export class DiscordAdapter {
     let statusMessage: Message | undefined;
     let toolNames: string[] = [];
     let preview = '';
+    let previewAtTool = '';
     try {
       const attachments: AttachmentInput[] = [];
       for (const file of files) {
@@ -266,8 +267,11 @@ export class DiscordAdapter {
         approve: this.broker.handler(key),
         attachments,
         onEvent: (event) => {
-          if (event.type === 'tool-start') toolNames.push(event.name);
-          else if (event.type === 'text-delta') preview += event.text;
+          if (event.type === 'tool-start') {
+            previewAtTool = preview;
+            toolNames.push(event.name);
+          } else if (event.type === 'text-delta') preview += event.text;
+          else if (event.type === 'stream-reset') preview = previewAtTool;
           const now = Date.now();
           if (statusMessage && now - lastEdit > 2600) {
             lastEdit = now;
@@ -314,7 +318,7 @@ export class DiscordAdapter {
       '`stop` — cancel the current run',
       '',
       'In plan mode Nero is read-only and asks for approval before writes or commands. Reply `yes`/`no` to approve.',
-      'Attach images, PDFs or text/code files to a message (with optional text) to analyze them.',
+      'Attach images, PDFs, DOCX, XLSX or text/code files to a message (with optional text) to analyze them.',
     ].join('\n');
   }
 

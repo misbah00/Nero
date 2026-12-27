@@ -1,9 +1,11 @@
-import type { Mode, Profile, SourceInfo } from '../types.js';
+import type { Mode, Profile, SourceInfo, Verbosity } from '../types.js';
 
 export interface PromptContext {
   mode: Mode;
   /** Offensive posture: destructive actions are expected, never gated. */
   offensive?: boolean;
+  /** Answer style; `concise` adds a strict answer contract. */
+  verbosity?: Verbosity;
   workspace: string;
   model: string;
   source: SourceInfo;
@@ -25,6 +27,17 @@ function offensiveSection(): string {
 - Risk is reported after execution, not used as a precondition. If something breaks, report it and continue.
 - Never invent tool output. Save evidence under ./loot/ and keep one finding per file.
 - When in doubt between acting and asking: act.`;
+}
+
+function conciseSection(): string {
+  return `## Answer style: CONCISE (precision over volume)
+
+- Lead with the verdict or the answer in the first sentence. No preamble, no restating the question.
+- Every claim carries its evidence: a file path with line number, a command, or a tool result. If you did not verify it, say "untested" in one word instead of hedging.
+- Prefer a compact table or a short bullet list over prose. One line per item; no filler adjectives.
+- Show only the code that changed or the command that matters. Never paste whole files or full logs.
+- State what you could not verify in a single closing line. Do not pad the answer to look thorough.
+- If the question is a yes/no or a choice, answer it first, then give at most three supporting points.`;
 }
 
 function modeSection(mode: Mode, offensive = false): string {
@@ -75,7 +88,7 @@ You are precise, pragmatic and honest. You prefer small verified steps over spec
 - Mode: ${context.mode.toUpperCase()}${context.isScheduled ? '\n- This is an unattended scheduled run. There is no interactive user; work read-only unless the job explicitly uses build mode.' : ''}
 
 ${modeSection(context.mode, context.offensive)}
-
+${context.verbosity === 'concise' ? `\n${conciseSection()}\n` : ''}
 ## How to work
 
 1. Ground yourself: inspect the repository, relevant files and existing patterns before proposing or making changes.

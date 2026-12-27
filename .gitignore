@@ -17,3 +17,8 @@ coverage/
 packages/desktop/loot/
 packages/desktop/csrf-poc/
 packages/desktop/imm_scope.html
+
+# Local scratch / engagement clones
+/.stok-toko-data/
+/packages/desktop/dist-root-damaged/
+/projects/

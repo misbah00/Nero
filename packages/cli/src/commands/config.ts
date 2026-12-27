@@ -102,6 +102,11 @@ export function registerConfig(program: Command): void {
           validateCron('0 0 * * *', value);
           patch.scheduler = { timezone: value };
           engine.config.scheduler.timezone = value;
+        } else if (key === 'verbosity') {
+          if (value !== 'concise' && value !== 'normal') {
+            throw new Error('verbosity must be "concise" or "normal".');
+          }
+          patch.verbosity = engine.config.verbosity = value;
         } else if (key === 'temperature') {
           const parsed = Number(value);
           if (!Number.isFinite(parsed) || parsed < 0 || parsed > 2) throw new Error('temperature must be 0–2.');
@@ -157,7 +162,7 @@ export function registerConfig(program: Command): void {
           engine.config.mcp.enabled = flag;
         } else {
           throw new Error(
-            `Unsupported key "${key}". Try default-model, mode, profile, scheduler.timezone, temperature, maxTokens, maxSteps, logLevel, ui.showReasoning, memory.enabled, memory.autoCapture, skills.autoCreate, scheduler.enabled, offensive.enabled, mcp.enabled.`,
+            `Unsupported key "${key}". Try default-model, mode, profile, verbosity, scheduler.timezone, temperature, maxTokens, maxSteps, logLevel, ui.showReasoning, memory.enabled, memory.autoCapture, skills.autoCreate, scheduler.enabled, offensive.enabled, mcp.enabled.`,
           );
         }
         persistConfigPatch(engine.paths, patch);

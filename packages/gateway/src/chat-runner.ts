@@ -28,6 +28,7 @@ export interface CollectedReply {
  */
 export async function collectChat(options: CollectChatOptions): Promise<CollectedReply> {
   let text = '';
+  let textAtTool = '';
   let error: string | undefined;
   let cancelled = false;
   let usage: CollectedReply['usage'];
@@ -49,7 +50,13 @@ export async function collectChat(options: CollectChatOptions): Promise<Collecte
           text += event.text;
           break;
         case 'tool-start':
+          textAtTool = text;
           if (toolNames[toolNames.length - 1] !== event.name) toolNames.push(event.name);
+          break;
+        case 'stream-reset':
+          // The provider attempt restarts from scratch after partial deltas;
+          // drop them so the retried reply is not concatenated twice.
+          text = textAtTool;
           break;
         case 'notice':
           text += `${text ? '\n\n' : ''}_${event.message}_`;

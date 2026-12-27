@@ -41,7 +41,7 @@ Three profiles ship with it — **dev**, **offensive** and **defensive** — eac
 - **Autonomous skills.** After reusable multi-step work, Nero can write a Markdown `SKILL.md` guide to `~/.nero/skills/` and load matching skills automatically next time.
 - **MCP-native tools, resources and prompts.** Connect stdio or HTTP/SSE Model Context Protocol servers and Nero discovers their tools, resources and prompt templates, refreshes them live, routes mutating calls through approvals, and handles OAuth for remote servers.
 - **Real browser and vision.** Nero drives headless Chromium through Playwright to read JavaScript-heavy pages, fill forms, take screenshots, and ask a separate vision model about screenshots or local images.
-- **Web search and attachments.** Search the web through DuckDuckGo, Brave, Tavily or SearXNG, and drop screenshots, PDFs or code files into the composer. Attachments are extracted locally or described by vision — base64 never enters chat history.
+- **Web search and attachments.** Search the web through DuckDuckGo, Brave, Tavily or SearXNG, and drop screenshots, PDFs, DOCX/XLSX documents or code files into the composer. Attachments are extracted locally or described by vision — base64 never enters chat history.
 - **Natural-language cron.** “Every weekday at 8:30, summarize my open TODOs” becomes a persistent scheduled job delivered to the desktop, Telegram, Discord, a webhook, or the log.
 - **Model agnostic.** OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama, LM Studio and any OpenAI-compatible endpoint. Switch with `/model provider/model`.
 - **Local-first and small.** SQLite and Markdown on disk, no external database, no native build step. Runs comfortably on a 1 GB VPS.
@@ -371,13 +371,13 @@ In the desktop app, **Settings → Browser & vision** edits these values, checks
 
 Set `baseUrl` to override the endpoint (useful for a proxy or test fixture). Environment overrides: `NERO_SEARCH_ENABLED`, `NERO_SEARCH_PROVIDER`, `NERO_SEARCH_BASE_URL`, `NERO_SEARCH_API_KEY`, `NERO_SEARCH_MAX_RESULTS`, `NERO_SEARCH_TIMEOUT_MS`. Disabling search removes the `web_search` tool immediately, even in a running app. The desktop app exposes the same settings under **Settings → Web search**, and `nero doctor`/`/status` show the active provider.
 
-Attachments let you hand Nero a screenshot, a PDF or a text/code file directly:
+Attachments let you hand Nero a screenshot, a PDF, a Word/Excel document or a text/code file directly:
 
 - **Desktop:** drop files onto the composer or click **📎 Attach**. Chips show what will be sent and can be removed before submitting.
 - **TUI:** `/attach path/to/file` (repeatable), `/detach` to clear. The staged list is shown above the prompt.
 - **CLI:** `nero run "explain this" --attach diagram.png -a notes.md`.
 
-Limits are 8 files per message, 20 MB per file, 40 000 characters per text/PDF attachment and 60 000 characters of total extracted context. Text and code are read as UTF-8; PDFs are extracted with `unpdf`; images require vision and are described by the vision model. Only the description/extracted text is stored with the message and re-expanded into model history later — base64 image data never enters the conversation, the database, or the main model request. The original local path is kept as metadata. Sending attachments with an empty prompt is allowed and uses “Please analyze the attached file(s).”
+Limits are 8 files per message, 20 MB per file, 40 000 characters per extracted attachment and 60 000 characters of total extracted context. Text and code are read as UTF-8; PDFs are extracted with `unpdf`, `.docx` with `mammoth` and `.xlsx` with `exceljs` (one block per worksheet, capped at 500 rows each); images require vision and are described by the vision model. Only the description/extracted text is stored with the message and re-expanded into model history later — base64 image data never enters the conversation, the database, or the main model request. The original local path is kept as metadata. Sending attachments with an empty prompt is allowed and uses “Please analyze the attached file(s).”
 
 ## Scheduler
 
@@ -429,7 +429,7 @@ nero gateway
 
 Both channels share one engine and one scheduler. Pending approvals are delivered to the chat and resolved by replying `yes` or `no`; anything else is ignored, and unresolved requests time out and are denied.
 
-You can also send files from either channel: attach an image, PDF or text/code file (with an optional caption) and Nero downloads it into `~/.nero/attachments/`, extracts its text (or describes images through vision) and answers in context. The same limits as the desktop composer apply (8 files, 20 MB each).
+You can also send files from either channel: attach an image, PDF, DOCX, XLSX or text/code file (with an optional caption) and Nero downloads it into `~/.nero/attachments/`, extracts its text (or describes images through vision) and answers in context. The same limits as the desktop composer apply (8 files, 20 MB each).
 
 The gateway can also be embedded in another Node process:
 
@@ -510,6 +510,7 @@ Key environment variables (see `.env.example` for all):
 | `NERO_WORKSPACE` | current directory | Repository/files Nero operates on |
 | `NERO_MODEL` | `openai/gpt-4o-mini` | Default `provider/model` |
 | `NERO_MODE` | `build` | `build` or `plan` |
+| `NERO_VERBOSITY` | `normal` | `concise` (verdict first, evidence cited) or `normal` |
 | `NERO_TIMEZONE` | `UTC` | Scheduler timezone |
 | `NERO_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `NERO_AUTO_MEMORY` | `true` | Extract memories after conversations |

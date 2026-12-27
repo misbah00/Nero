@@ -51,6 +51,7 @@ export function providerKeyEnv(providerId: string): string {
     anthropic: 'ANTHROPIC_API_KEY',
     google: 'GOOGLE_API_KEY',
     openrouter: 'OPENROUTER_API_KEY',
+    opencode: 'OPENCODE_API_KEY',
     custom: 'CUSTOM_API_KEY',
   };
   return mapping[providerId] ?? `${providerId.toUpperCase()}_API_KEY`;

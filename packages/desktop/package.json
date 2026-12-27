@@ -1,6 +1,6 @@
 {
   "name": "@nero/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Nero desktop app (Electron + React) for macOS, Windows and Linux.",
   "license": "MIT",
   "type": "module",
@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit"
   },
   "dependencies": {
-    "@nero/core": "0.1.0",
+    "@nero/core": "0.2.0",
     "dompurify": "^3.5.1",
     "marked": "^18.4.1",
     "playwright-core": "^1.66.0",
@@ -40,14 +40,35 @@
     "directories": {
       "output": "release"
     },
-    "files": ["dist/**/*", "dist-electron/**/*", "package.json"],
-    "mac": { "category": "public.app-category.developer-tools", "target": ["dmg", "zip"] },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
     "win": {
-      "target": ["nsis"],
+      "target": [
+        "nsis"
+      ],
       "extraResources": [
-        { "from": "build/icon-dev.ico", "to": "icon-dev.ico" },
-        { "from": "build/icon-offensive.ico", "to": "icon-offensive.ico" },
-        { "from": "build/icon-defensive.ico", "to": "icon-defensive.ico" }
+        {
+          "from": "build/icon-dev.ico",
+          "to": "icon-dev.ico"
+        },
+        {
+          "from": "build/icon-offensive.ico",
+          "to": "icon-offensive.ico"
+        },
+        {
+          "from": "build/icon-defensive.ico",
+          "to": "icon-defensive.ico"
+        }
       ]
     },
     "nsis": {
@@ -55,6 +76,12 @@
       "createDesktopShortcut": false,
       "createStartMenuShortcut": false
     },
-    "linux": { "category": "Development", "target": ["AppImage", "deb"] }
+    "linux": {
+      "category": "Development",
+      "target": [
+        "AppImage",
+        "deb"
+      ]
+    }
   }
 }

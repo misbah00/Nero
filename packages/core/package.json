@@ -1,6 +1,6 @@
 {
   "name": "@nero/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Nero core engine: agent loop, providers, memory, skills, tools and scheduler.",
   "license": "MIT",
   "type": "module",
@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./plan": {
+      "types": "./dist/plan.d.ts",
+      "import": "./dist/plan.js"
     }
   },
   "files": [
@@ -28,7 +32,9 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "croner": "^11.1.0",
     "dotenv": "^18.0.10",
+    "exceljs": "^4.4.0",
     "gray-matter": "^4.0.3",
+    "mammoth": "^1.13.1",
     "playwright-core": "^1.66.0",
     "unpdf": "^3.0.0",
     "zod": "^4.6.7"

@@ -76,6 +76,7 @@ import {
   createEmbeddingProvider,
   createProvider,
   listOpenAICompatibleModels,
+  listOpenCodeFreeModels,
   parseModelSelection,
   formatModelSelection,
   PROVIDER_CATALOG,
@@ -415,6 +416,7 @@ export class NeroEngine {
 
   updateGeneralSettings(patch: GeneralSettingsPatch): void {
     this.config.mode = patch.mode ?? this.config.mode;
+    this.config.verbosity = patch.verbosity ?? this.config.verbosity;
     this.config.temperature = patch.temperature ?? this.config.temperature;
     this.config.maxTokens = patch.maxTokens ?? this.config.maxTokens;
     this.config.maxSteps = patch.maxSteps ?? this.config.maxSteps;
@@ -439,6 +441,7 @@ export class NeroEngine {
     }
     const persisted: Record<string, unknown> = {};
     if (patch.mode !== undefined) persisted.mode = this.config.mode;
+    if (patch.verbosity !== undefined) persisted.verbosity = this.config.verbosity;
     if (patch.temperature !== undefined) persisted.temperature = this.config.temperature;
     if (patch.maxTokens !== undefined) persisted.maxTokens = this.config.maxTokens;
     if (patch.maxSteps !== undefined) persisted.maxSteps = this.config.maxSteps;
@@ -546,6 +549,9 @@ export class NeroEngine {
       return suggestedModels(id === 'gemini' ? 'google' : id);
     }
     const apiKey = overrides?.apiKey?.trim() || settings?.apiKey;
+    if (id === 'opencode') {
+      return listOpenCodeFreeModels(baseUrl, apiKey, settings?.headers ?? {});
+    }
     return listOpenAICompatibleModels(baseUrl, apiKey, settings?.headers ?? {});
   }
 

@@ -32,6 +32,17 @@ describe('config', () => {
     expect(config.vision.maxTokens).toBe(1_024);
     expect(config.offensive.enabled).toBe(false);
     expect(config.profile).toBe('dev');
+    expect(config.verbosity).toBe('normal');
+  });
+
+  it('reads verbosity from NERO_VERBOSITY and rejects unknown values', () => {
+    const home = tempDir();
+    const workspace = joinWorkspace();
+    const concise = loadConfig({ home, workspace, env: { NERO_VERBOSITY: 'concise' } as NodeJS.ProcessEnv });
+    expect(concise.config.verbosity).toBe('concise');
+
+    const bogus = loadConfig({ home, workspace, env: { NERO_VERBOSITY: 'loud' } as NodeJS.ProcessEnv });
+    expect(bogus.config.verbosity).toBe('normal');
   });
 
   it('enables the offensive posture from NERO_OFFENSIVE', () => {

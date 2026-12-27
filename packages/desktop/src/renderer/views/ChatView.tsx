@@ -16,8 +16,18 @@ function attachmentKind(name: string): PickedAttachment['kind'] {
   const extension = name.split('.').pop()?.toLowerCase() ?? '';
   if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extension)) return 'image';
   if (extension === 'pdf') return 'pdf';
+  if (extension === 'docx') return 'docx';
+  if (extension === 'xlsx') return 'xlsx';
   return 'text';
 }
+
+const KIND_LABELS: Record<PickedAttachment['kind'], string> = {
+  image: 'IMG',
+  pdf: 'PDF',
+  docx: 'DOC',
+  xlsx: 'XLS',
+  text: 'TXT',
+};
 
 function AttachmentChips(props: {
   attachments: UiAttachment[];
@@ -32,7 +42,7 @@ function AttachmentChips(props: {
           title={attachment.path ?? attachment.name}
         >
           <span className={`attachment-kind ${attachment.kind}`}>
-            {attachment.kind === 'image' ? 'IMG' : attachment.kind === 'pdf' ? 'PDF' : 'TXT'}
+            {KIND_LABELS[attachment.kind] ?? 'TXT'}
           </span>
           <span className="attachment-name">{attachment.name}</span>
           {attachment.size ? <span className="attachment-size">{formatBytes(attachment.size)}</span> : null}
@@ -295,6 +305,9 @@ export function ChatView(props: {
           </div>
           <div className="welcome-eyebrow">
             {copy.workspace} · {copy.eyebrow}
+            <span className="welcome-policy" title="Instruction file and approval posture loaded by this profile">
+              {copy.policy}
+            </span>
           </div>
           <h1>{copy.title}</h1>
           <p className="welcome-sub">{copy.subtitle}</p>
@@ -337,7 +350,7 @@ export function ChatView(props: {
         }}
         onDrop={dropAttachments}
       >
-        {dragging ? <div className="drop-hint">Drop images, PDFs or text files</div> : null}
+        {dragging ? <div className="drop-hint">Drop images, PDFs, DOCX, XLSX or text files</div> : null}
         {attachments.length > 0 ? (
           <AttachmentChips
             attachments={attachments}
@@ -421,7 +434,7 @@ export function ChatView(props: {
                 className="attachment-button"
                 onClick={() => void pickAttachments()}
                 disabled={props.busy}
-                title="Attach images, PDFs or text files"
+                title="Attach images, PDFs, DOCX, XLSX or text files"
               >
                 <svg className="attach-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />

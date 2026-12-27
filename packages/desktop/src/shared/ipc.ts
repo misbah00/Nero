@@ -112,7 +112,7 @@ export interface PickedAttachment {
   path: string;
   name: string;
   size: number;
-  kind: 'image' | 'text' | 'pdf';
+  kind: 'image' | 'text' | 'pdf' | 'docx' | 'xlsx';
 }
 
 export interface ChatEventEnvelope {

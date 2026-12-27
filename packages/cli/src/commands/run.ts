@@ -33,7 +33,7 @@ export function registerRun(program: Command): void {
     .option('--model <provider/model>', 'provider/model override')
     .option('-s, --session <id>', 'resume a session')
     .option('--title <title>', 'title for a new session')
-    .option('-a, --attach <file>', 'attach an image, PDF or text file (repeatable)', collectAttachments, [])
+    .option('-a, --attach <file>', 'attach an image, PDF, DOCX, XLSX or text file (repeatable)', collectAttachments, [])
     .option('--json', 'emit newline-delimited JSON events')
     .option('-y, --yes', 'approve all write/command requests (build mode)')
     .option('--dry-run', 'deny all writes and commands; report what would happen')

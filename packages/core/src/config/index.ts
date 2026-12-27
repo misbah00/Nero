@@ -11,6 +11,7 @@ export const DEFAULT_MODELS: Record<string, string> = {
   anthropic: 'claude-sonnet-4-5',
   google: 'gemini-2.5-flash',
   openrouter: 'anthropic/claude-sonnet-4.5',
+  opencode: 'big-pickle',
   '9router': 'auto',
   ollama: 'qwen2.5-coder:7b',
   lmstudio: 'local-model',
@@ -25,6 +26,7 @@ export function defaultConfig(): NeroConfig {
     defaultModel: 'openai/gpt-4o-mini',
     mode: 'build',
     profile: 'dev',
+    verbosity: 'normal',
     temperature: 0.3,
     maxTokens: 8192,
     maxSteps: 24,
@@ -37,6 +39,7 @@ export function defaultConfig(): NeroConfig {
         model: DEFAULT_MODELS.google,
       },
       openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: DEFAULT_MODELS.openrouter },
+      opencode: { baseUrl: 'https://opencode.ai/inference/openai/v1', model: DEFAULT_MODELS.opencode },
       '9router': { baseUrl: 'http://localhost:20128/v1', model: DEFAULT_MODELS['9router'] },
       ollama: { baseUrl: 'http://localhost:11434/v1', model: DEFAULT_MODELS.ollama },
       lmstudio: { baseUrl: 'http://localhost:1234/v1', model: DEFAULT_MODELS.lmstudio },
@@ -167,6 +170,7 @@ const configSchema = z.object({
   defaultModel: z.string().min(1),
   mode: modeSchema,
   profile: profileSchema,
+  verbosity: z.enum(['concise', 'normal']),
   temperature: z.number().min(0).max(2),
   maxTokens: z.number().int().min(256).max(200_000),
   maxSteps: z.number().int().min(1).max(100),
@@ -341,6 +345,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     ['GOOGLE_API_KEY', 'google'],
     ['GEMINI_API_KEY', 'google'],
     ['OPENROUTER_API_KEY', 'openrouter'],
+    ['OPENCODE_API_KEY', 'opencode'],
     ['NINE_ROUTER_API_KEY', '9router'],
     ['CUSTOM_API_KEY', 'custom'],
   ];
@@ -353,6 +358,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     ['ANTHROPIC_BASE_URL', 'anthropic'],
     ['GOOGLE_BASE_URL', 'google'],
     ['OPENROUTER_BASE_URL', 'openrouter'],
+    ['OPENCODE_BASE_URL', 'opencode'],
     ['NINE_ROUTER_BASE_URL', '9router'],
     ['OLLAMA_BASE_URL', 'ollama'],
     ['LMSTUDIO_BASE_URL', 'lmstudio'],
@@ -380,6 +386,9 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     merged.profile = envBool(env, 'NERO_OFFENSIVE', false) ? 'offensive' : 'dev';
   }
   if (env.NERO_LOG_LEVEL) merged.logLevel = env.NERO_LOG_LEVEL as NeroConfig['logLevel'];
+  if (env.NERO_VERBOSITY === 'concise' || env.NERO_VERBOSITY === 'normal') {
+    merged.verbosity = env.NERO_VERBOSITY;
+  }
   if (env.NERO_AUTO_SKILLS !== undefined) merged.skills.autoCreate = envBool(env, 'NERO_AUTO_SKILLS', true);
   if (env.NERO_AUTO_MEMORY !== undefined) merged.memory.autoCapture = envBool(env, 'NERO_AUTO_MEMORY', true);
   if (env.NERO_SHOW_REASONING !== undefined) merged.ui.showReasoning = envBool(env, 'NERO_SHOW_REASONING', true);

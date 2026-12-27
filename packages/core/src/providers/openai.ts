@@ -338,6 +338,35 @@ export async function listOpenAICompatibleModels(
     .sort();
 }
 
+/**
+ * OpenCode's /models payload carries per-model pricing. Keep only entries whose
+ * input and output text price are both 0, so the UI never offers a paid model
+ * on an account without balance.
+ */
+export async function listOpenCodeFreeModels(
+  baseUrl: string,
+  apiKey: string | undefined,
+  headers: Record<string, string> = {},
+): Promise<string[]> {
+  const response = await fetchProviderResponse('opencode', `${trimBaseUrl(baseUrl)}/models`, {
+    headers: {
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+      ...headers,
+    },
+  });
+  const json = asRecord(await response.json());
+  return asArray(json.data)
+    .filter((entry) => {
+      const cost = asRecord(asRecord(asRecord(entry).cost).text);
+      const input = asRecord(cost.input).price;
+      const output = asRecord(cost.output).price;
+      return input === 0 && output === 0;
+    })
+    .map((entry) => asString(asRecord(entry).id))
+    .filter((id): id is string => Boolean(id))
+    .sort();
+}
+
 /** Exposed for adapters/tests that need to normalize local tool-call payloads. */
 export function normalizeOpenAIToolArguments(raw: unknown): string {
   if (typeof raw === 'string') return raw || '{}';

@@ -1,8 +1,8 @@
 {
   "name": "nero",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Nero — an open-source, self-improving personal AI assistant and terminal-first coding agent.",
+  "description": "Nero \u2014 an open-source, self-improving personal AI assistant and terminal-first coding agent.",
   "license": "MIT",
   "type": "module",
   "engines": {

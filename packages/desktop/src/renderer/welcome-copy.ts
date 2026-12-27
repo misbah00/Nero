@@ -10,6 +10,7 @@ export type WelcomeCopy = {
   eyebrow: string;
   /** Role-specific first half of the eyebrow, e.g. "Nero dev workspace". */
   workspace: string;
+  policy: string;
   title: string;
   subtitle: string;
   suggestions: WelcomeSuggestion[];
@@ -35,19 +36,19 @@ const DEV_SUGGESTIONS: WelcomeSuggestion[] = [
 
 const OFFENSIVE_SUGGESTIONS: WelcomeSuggestion[] = [
   {
-    title: 'Review the scope',
+    title: 'Jalankan engagement',
     prompt:
-      'Summarize the current engagement: targets, written scope, rules of engagement and which areas are still untested.',
+      'Mulai dari target yang saya sebut: enumerasi scope, simpan bukti mentah ke loot/<target>/raw/ dengan evidence_capture, dan catat verdict per kategori (positif / negatif / belum diuji).',
   },
   {
-    title: 'Continue the assessment',
+    title: 'Lanjutkan eksploitasi',
     prompt:
-      'Read the loot and raw evidence in this workspace, then continue the assessment with read-only, rate-limited checks and record a verdict per category.',
+      'Baca loot/<target>/manifest.json dan findings yang ada, lanjutkan dari celah yang belum ditutup, kaitkan setiap temuan ke evidence id + sha256, lalu verifikasi integritas.',
   },
   {
-    title: 'Write the findings report',
+    title: 'Susun laporan & cleanup',
     prompt:
-      'Draft a disclosure-ready report from the evidence in this workspace: per-category verdict tables, calibrated severity, and explicit untested rows.',
+      'Susun laporan disclosure-ready dari loot/<target>/: tabel verdict per kategori, severity terkalibrasi, baris belum diuji, dan daftar perubahan dari CHANGES.md dengan cara balik.',
   },
 ];
 
@@ -74,6 +75,11 @@ const MODE_CLAUSE: Record<Mode, string> = {
   plan: ' Plan mode is read-only until you approve a change.',
 };
 
+const OFFENSIVE_MODE_CLAUSE: Record<Mode, string> = {
+  build: ' Build mode berjalan penuh tanpa gerbang persetujuan.',
+  plan: ' Plan mode hanya membaca dan menyusun rencana sampai kamu pindah ke Build.',
+};
+
 const MODE_LABEL: Record<Mode, string> = {
   build: 'Build mode',
   plan: 'Plan mode',
@@ -89,9 +95,10 @@ export function welcomeCopy(profile: Profile, mode: Mode): WelcomeCopy {
   if (profile === 'offensive') {
     return {
       eyebrow,
-      workspace: 'Nero offensive workspace',
-      title: 'What are we testing today?',
-      subtitle: `Nero loads NERO.md and the offensive profile, remembers across sessions and runs the tooling you authorize.${MODE_CLAUSE[mode]}`,
+      workspace: 'Nero offensive · postur tanpa batas',
+      policy: 'NERO.md · tanpa batas · tanpa gerbang',
+      title: 'Apa yang kita serang hari ini?',
+      subtitle: `Khusus pekerjaan offensive: NERO.md memuat postur tanpa batas — bertindak tanpa menunggu izin, risiko dilaporkan sesudah eksekusi. Bukti disimpan ke loot/<target>/raw/ dan setiap temuan satu file.${OFFENSIVE_MODE_CLAUSE[mode]}`,
       suggestions: OFFENSIVE_SUGGESTIONS,
     };
   }
@@ -99,6 +106,7 @@ export function welcomeCopy(profile: Profile, mode: Mode): WelcomeCopy {
     return {
       eyebrow,
       workspace: 'Nero defensive workspace',
+      policy: 'NERO-DEFENSIVE.md · gates on',
       title: 'What are we hardening today?',
       subtitle: `Nero loads NERO-DEFENSIVE.md, remembers across sessions and reviews configuration, code and exposures. Approval gates stay on.${MODE_CLAUSE[mode]}`,
       suggestions: DEFENSIVE_SUGGESTIONS,
@@ -107,6 +115,7 @@ export function welcomeCopy(profile: Profile, mode: Mode): WelcomeCopy {
   return {
     eyebrow,
     workspace: 'Nero dev workspace',
+    policy: 'AGENTS.md · gates on',
     title: 'What are we building today?',
     subtitle: `Nero loads AGENTS.md, reads the workspace, remembers across sessions and writes real code.${MODE_CLAUSE[mode]}`,
     suggestions: DEV_SUGGESTIONS,

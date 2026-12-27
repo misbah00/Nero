@@ -11,6 +11,7 @@ import type {
   Session,
   StoredMessage,
 } from '@nero/core';
+import { splitPlanSection } from '@nero/core/plan';
 import type { ApprovalEnvelope, ChatEventEnvelope, PickedAttachment, ProviderList } from '../shared/ipc';
 import { Sidebar, type View } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
@@ -28,7 +29,7 @@ export interface UiAttachment {
   name: string;
   path?: string;
   size?: number;
-  kind: 'image' | 'text' | 'pdf';
+  kind: 'image' | 'text' | 'pdf' | 'docx' | 'xlsx';
 }
 
 export interface UiMessage {
@@ -415,15 +416,39 @@ export function App(): React.ReactElement {
           const steps = event.steps.length
             ? event.steps.map((step, index) => `${index + 1}. ${step}`).join('\n')
             : 'No explicit plan was produced.';
-          setMessages((previous) => [
-            ...previous,
-            {
-              id: `plan-${Date.now()}`,
-              role: 'plan' as const,
-              content: steps,
-              createdAt: new Date().toISOString(),
-            },
-          ]);
+          streamingIdRef.current = null;
+          setMessages((previous) => {
+            // The plan card surfaces these steps; drop the inline `## Plan`
+            // block from the streaming reply so the same list is not shown twice.
+            const cleaned: UiMessage[] = [];
+            for (const message of previous) {
+              if (message.role === 'assistant' && message.streaming) {
+                const body = splitPlanSection(message.content).body;
+                if (body) cleaned.push({ ...message, content: body, streaming: false });
+                continue;
+              }
+              cleaned.push(message.streaming ? { ...message, streaming: false } : message);
+            }
+            return [
+              ...cleaned,
+              {
+                id: `plan-${Date.now()}`,
+                role: 'plan' as const,
+                content: steps,
+                createdAt: new Date().toISOString(),
+              },
+            ];
+          });
+          break;
+        }
+        case 'stream-reset': {
+          if (!isCurrentRunSession()) break;
+          // A provider attempt failed after streaming partial output and is
+          // being retried from scratch; clear those bubbles so the retry does
+          // not render as a second copy of the same reply.
+          streamingIdRef.current = null;
+          reasoningIdRef.current = null;
+          setMessages((previous) => previous.filter((message) => !message.streaming));
           break;
         }
         case 'tool-start': {

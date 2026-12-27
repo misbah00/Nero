@@ -12,6 +12,7 @@ import type {
   ProviderSettings,
   SearchSettings,
   SearchStatus,
+  Verbosity,
   VisionSettings,
   VisionStatus,
 } from '@nero/core';
@@ -93,6 +94,7 @@ export function SettingsView(props: {
 
   const [general, setGeneral] = useState<{
     mode: Mode;
+    verbosity: Verbosity;
     temperature: number;
     maxSteps: number;
     showReasoning: boolean | undefined;
@@ -105,6 +107,7 @@ export function SettingsView(props: {
   }>(() => ({
     mode: props.status.mode,
     profile: props.config?.profile ?? 'dev',
+    verbosity: props.config?.verbosity ?? 'normal',
     temperature: props.config?.temperature ?? 0.3,
     maxSteps: props.config?.maxSteps ?? 24,
     showReasoning: props.config?.ui.showReasoning,
@@ -196,6 +199,7 @@ export function SettingsView(props: {
     try {
       await props.onUpdateGeneral({
         mode: general.mode,
+        verbosity: general.verbosity,
         temperature: general.temperature,
         maxSteps: general.maxSteps,
         showReasoning: general.showReasoning,
@@ -359,6 +363,16 @@ export function SettingsView(props: {
             <select value={general.mode} onChange={(e) => setGeneral((g) => ({ ...g, mode: e.target.value as Mode }))}>
               <option value="build">Build — full autonomy</option>
               <option value="plan">Plan — approval for writes</option>
+            </select>
+          </label>
+          <label>
+            Answer style
+            <select
+              value={general.verbosity}
+              onChange={(e) => setGeneral((g) => ({ ...g, verbosity: e.target.value as Verbosity }))}
+            >
+              <option value="normal">Normal — default guidance</option>
+              <option value="concise">Concise — verdict first, evidence cited, no filler</option>
             </select>
           </label>
           <label>

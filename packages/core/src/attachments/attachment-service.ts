@@ -56,6 +56,57 @@ async function extractPdf(file: string): Promise<{ text: string; pages: number }
   return { text: result.text, pages: result.totalPages };
 }
 
+/** Rows rendered per worksheet before the sheet is cut off. */
+export const MAX_SHEET_ROWS = 500;
+
+async function extractDocx(file: string): Promise<string> {
+  const mammoth = (await import('mammoth')).default;
+  const result = await mammoth.extractRawText({ path: file });
+  return result.value;
+}
+
+function cellText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    // ExcelJS rich text, hyperlinks and formula results.
+    if (Array.isArray(record.richText)) {
+      return record.richText.map((part) => String((part as { text?: unknown }).text ?? '')).join('');
+    }
+    if (typeof record.text === 'string') return record.text;
+    if (record.result !== undefined) return cellText(record.result);
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+async function extractXlsx(file: string): Promise<{ text: string; sheets: number }> {
+  const ExcelJS = (await import('exceljs')).default;
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(file);
+
+  const blocks: string[] = [];
+  for (const worksheet of workbook.worksheets) {
+    const lines: string[] = [];
+    let rows = 0;
+    let truncated = false;
+    worksheet.eachRow({ includeEmpty: false }, (row) => {
+      if (rows >= MAX_SHEET_ROWS) {
+        truncated = true;
+        return;
+      }
+      rows += 1;
+      const values = Array.isArray(row.values) ? row.values.slice(1) : [];
+      lines.push(values.map(cellText).join('\t').replace(/\t+$/, ''));
+    });
+    const header = `## Sheet: ${worksheet.name} (${rows} row${rows === 1 ? '' : 's'})`;
+    const footer = truncated ? `[sheet truncated at ${MAX_SHEET_ROWS} rows]` : '';
+    blocks.push([header, ...lines, footer].filter(Boolean).join('\n'));
+  }
+  return { text: blocks.join('\n\n'), sheets: workbook.worksheets.length };
+}
+
 /**
  * Turns user-supplied files into text context. Images never enter the chat as
  * base64: they are described by the vision model and only that description is
@@ -129,12 +180,28 @@ export class AttachmentService {
           throw new Error(`PDF ${name} has no extractable text (it may be a scanned document).`);
         }
         content = `[PDF · ${pdf.pages} page${pdf.pages === 1 ? '' : 's'}]\n${pdf.text}`;
+      } else if (extension === '.docx') {
+        kind = 'docx';
+        mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+        const text = await extractDocx(absolute);
+        if (!text.trim()) {
+          throw new Error(`DOCX ${name} has no extractable text.`);
+        }
+        content = `[DOCX]\n${text}`;
+      } else if (extension === '.xlsx') {
+        kind = 'xlsx';
+        mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+        const sheet = await extractXlsx(absolute);
+        if (!sheet.text.trim()) {
+          throw new Error(`XLSX ${name} has no extractable cells.`);
+        }
+        content = `[XLSX · ${sheet.sheets} sheet${sheet.sheets === 1 ? '' : 's'}]\n${sheet.text}`;
       } else {
         kind = 'text';
         const buffer = fs.readFileSync(absolute);
         if (looksBinary(buffer)) {
           throw new Error(
-            `Unsupported attachment type for “${name}”. Attach images, PDFs or text/code files.`,
+            `Unsupported attachment type for “${name}”. Attach images, PDFs, DOCX, XLSX or text/code files.`,
           );
         }
         mimeType = 'text/plain';

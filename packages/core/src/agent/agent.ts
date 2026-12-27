@@ -30,6 +30,7 @@ import { readProjectInstructions } from './context.js';
 import { estimateTokens, titleFromPrompt, truncate } from '../util/text.js';
 import { ProviderError } from '../util/errors.js';
 import { isRetryableProviderError, sleepWithSignal } from '../providers/util.js';
+import { extractPlanSteps } from '../plan.js';
 
 export interface RunCompletion {
   sessionId: string;
@@ -114,45 +115,11 @@ function parseToolArguments(call: ToolCall): { args: unknown; error?: string } {
 
 /**
  * Extract the step list from a model reply containing a `## Plan` section.
- * Accepts numbered (`1.`) or bullet (`-`) items under the heading and stops at
- * the next heading. Returns [] when no usable plan (2+ steps) is present.
+ * Re-exported from `../plan.js` so existing imports from the agent module keep
+ * working; the implementation lives in a dependency-free module so the desktop
+ * renderer can import it via `@nero/core/plan`.
  */
-export function extractPlanSteps(text: string): string[] {
-  if (!text?.trim()) return [];
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  const steps: string[] = [];
-  let inPlan = false;
-
-  for (const rawLine of lines) {
-    const line = rawLine.trimEnd();
-    const trimmed = line.trim();
-    if (!inPlan) {
-      const heading = trimmed.match(/^#{1,4}\s+(.*)$/);
-      const title = heading?.[1]?.trim().toLowerCase();
-      const bare = trimmed.replace(/^\*\*|\*\*$/g, '').replace(/:$/, '').trim().toLowerCase();
-      if (title?.startsWith('plan') || bare === 'plan') inPlan = true;
-      continue;
-    }
-
-    // Inside the plan section.
-    if (/^#{1,4}\s+/.test(trimmed)) break;
-    const item = trimmed.match(/^(?:\d+[.)]|[-*+])\s+(.+)$/);
-    if (item?.[1]) {
-      const step = item[1]
-        .replace(/[*_`]/g, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 200);
-      if (step) steps.push(step);
-      if (steps.length >= 12) break;
-      continue;
-    }
-    if (trimmed === '') continue;
-    if (steps.length > 0) break;
-  }
-
-  return steps.length >= 2 ? steps : [];
-}
+export { extractPlanSteps, splitPlanSection } from '../plan.js';
 
 function truncateMessageForModel(message: ChatMessage): ChatMessage {
   const limits: Record<ChatMessage['role'], number> = {
@@ -380,6 +347,7 @@ export class Agent {
     this.system = buildSystemPrompt({
       mode: this.mode,
       offensive: config.offensive.enabled,
+      verbosity: config.verbosity,
       workspace: this.session.workspace,
       model: `${this.provider.id}/${this.provider.model}`,
       source: this.source,
@@ -647,7 +615,11 @@ export class Agent {
           throw error;
         }
         // Wipe partial stream for retry to avoid duplicated text in the UI transcript.
-        // The model receives a fresh start for the turn.
+        // The model receives a fresh start for the turn. Consumers need an explicit
+        // signal because they already appended (or are rendering) the deltas above.
+        if (text || reasoning) {
+          yield { type: 'stream-reset', attempt: attempt + 1 };
+        }
         const delayMs = (attempt + 1) * 1000;
         this.deps.logger.warn(`Provider stream failed, retrying in ${delayMs}ms...`, {
           sessionId: this.session.id,

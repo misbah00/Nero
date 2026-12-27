@@ -2,7 +2,7 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import type { LLMRequest, ProviderDelta } from '../types.js';
 import { AnthropicProvider } from './anthropic.js';
 import { GoogleProvider } from './google.js';
-import { OpenAIProvider, normalizeOpenAIToolArguments } from './openai.js';
+import { OpenAIProvider, listOpenCodeFreeModels, normalizeOpenAIToolArguments } from './openai.js';
 
 function sseResponse(events: string[], contentType = 'text/event-stream'): Response {
   return new Response(events.join('\n\n'), {
@@ -187,5 +187,27 @@ describe('Google Gemini provider', () => {
       totalTokens: 12,
     });
     expect(events.at(-1)).toEqual({ type: 'done', stopReason: 'end_turn' });
+  });
+});
+
+describe('OpenCode free model listing', () => {
+  it('keeps only models priced at zero for input and output', async () => {
+    const payload = {
+      data: [
+        { id: 'paid-model', cost: { text: { input: { price: 0.1 }, output: { price: 0.5 } } } },
+        { id: 'free-model', cost: { text: { input: { price: 0 }, output: { price: 0 } } } },
+        { id: 'half-free', cost: { text: { input: { price: 0 }, output: { price: 0.2 } } } },
+        { id: 'no-cost' },
+      ],
+    };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const models = await listOpenCodeFreeModels('https://opencode.ai/inference/openai/v1', 'test-key');
+    expect(models).toEqual(['free-model']);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://opencode.ai/inference/openai/v1/models',
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer test-key' }) }),
+    );
   });
 });

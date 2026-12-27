@@ -452,6 +452,7 @@ export class ApiServer {
 
     if (!stream) {
       let text = '';
+      let textAtTool = '';
       let session = sessionId ?? '';
       let usage: { promptTokens: number; completionTokens: number; totalTokens: number; steps: number } | undefined;
       let failure: string | undefined;
@@ -459,7 +460,11 @@ export class ApiServer {
       for await (const event of iterator) {
         if (event.type === 'session') session = event.sessionId;
         if (event.type === 'text-delta') text += event.text;
-        if (event.type === 'tool-start') toolNames.push(event.name);
+        if (event.type === 'tool-start') {
+          textAtTool = text;
+          toolNames.push(event.name);
+        }
+        if (event.type === 'stream-reset') text = textAtTool;
         if (event.type === 'done') {
           session = event.sessionId;
           text = event.content || text;

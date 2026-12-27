@@ -3,6 +3,13 @@
 export type Mode = 'build' | 'plan';
 
 /**
+ * Answer style. `concise` injects a strict answer contract into the system
+ * prompt (verdict first, evidence cited, no filler); `normal` keeps the
+ * default guidance.
+ */
+export type Verbosity = 'concise' | 'normal';
+
+/**
  * Working profile. Each profile selects its own instruction file and decides
  * whether the approval gates are skipped:
  *
@@ -23,7 +30,7 @@ export type ProfileScope = Profile | 'shared';
 
 export type Channel = 'cli' | 'telegram' | 'discord' | 'desktop' | 'webhook' | 'log' | (string & {});
 
-export type AttachmentKind = 'image' | 'text' | 'pdf';
+export type AttachmentKind = 'image' | 'text' | 'pdf' | 'docx' | 'xlsx';
 
 /** Metadata and extracted context for a file the user attached to a message. */
 export interface MessageAttachment {
@@ -177,6 +184,7 @@ export interface SearchStatus {
 /** Partial general-settings patch accepted by engines/UIs (desktop Settings, CLI). */
 export interface GeneralSettingsPatch {
   mode?: Mode;
+  verbosity?: Verbosity;
   temperature?: number;
   maxTokens?: number;
   maxSteps?: number;
@@ -376,6 +384,7 @@ export interface NeroConfig {
   defaultModel: string;
   mode: Mode;
   profile: Profile;
+  verbosity: Verbosity;
   temperature: number;
   maxTokens: number;
   maxSteps: number;
@@ -576,6 +585,8 @@ export type AgentEvent =
     }
   | { type: 'text-delta'; text: string }
   | { type: 'reasoning-delta'; text: string }
+  /** Partial output from a failed provider attempt was discarded; the same step restarts from scratch. */
+  | { type: 'stream-reset'; attempt: number }
   /** Step-by-step plan extracted from the model's first turn, emitted before any tool runs. */
   | { type: 'plan'; steps: string[]; mode: Mode }
   | {

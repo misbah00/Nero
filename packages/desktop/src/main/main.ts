@@ -296,6 +296,8 @@ function registerIpc(): void {
       filters: [
         { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] },
         { name: 'PDF', extensions: ['pdf'] },
+        { name: 'Word', extensions: ['docx'] },
+        { name: 'Excel', extensions: ['xlsx'] },
         {
           name: 'Text and code',
           extensions: [
@@ -320,7 +322,15 @@ function registerIpc(): void {
         path: file,
         name: path.basename(file),
         size: stat.size,
-        kind: imageExtensions.has(extension) ? 'image' : extension === '.pdf' ? 'pdf' : 'text',
+        kind: imageExtensions.has(extension)
+          ? 'image'
+          : extension === '.pdf'
+            ? 'pdf'
+            : extension === '.docx'
+              ? 'docx'
+              : extension === '.xlsx'
+                ? 'xlsx'
+                : 'text',
       };
     });
   });
