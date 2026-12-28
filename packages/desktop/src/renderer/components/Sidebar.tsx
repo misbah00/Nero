@@ -2,7 +2,7 @@ import React from 'react';
 import type { EngineStatus, Profile, Session } from '@nero/core';
 import { BRAND_ART } from './brand';
 
-export type View = 'chat' | 'memory' | 'skills' | 'schedules' | 'mcp' | 'settings';
+export type View = 'chat' | 'memory' | 'skills' | 'schedules' | 'mcp' | 'settings' | 'about';
 
 const NAV: Array<{ id: View; label: string; glyph: string }> = [
   { id: 'chat', label: 'Chat', glyph: '◇' },
@@ -11,6 +11,7 @@ const NAV: Array<{ id: View; label: string; glyph: string }> = [
   { id: 'schedules', label: 'Schedules', glyph: '◷' },
   { id: 'mcp', label: 'MCP', glyph: '⬡' },
   { id: 'settings', label: 'Settings', glyph: '⚙' },
+  { id: 'about', label: 'About', glyph: 'ⓘ' },
 ];
 
 function relativeTime(iso: string): string {
@@ -66,6 +67,7 @@ export function Sidebar(props: {
     schedules: String(props.status.schedules),
     mcp: String(props.status.mcp.length),
     settings: undefined,
+    about: undefined,
   };
 
   return (

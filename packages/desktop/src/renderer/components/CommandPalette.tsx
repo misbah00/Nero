@@ -19,6 +19,7 @@ const COMMANDS: Array<{ label: string; hint: string; command?: string; view?: Vi
   { label: 'Open Schedules', hint: '/schedules', view: 'schedules' },
   { label: 'Open MCP servers', hint: '/mcp', view: 'mcp' },
   { label: 'Open Settings', hint: '/settings', view: 'settings' },
+  { label: 'About Nero', hint: '/about', view: 'about' },
 ];
 
 function oneLine(text: string, length = 90): string {

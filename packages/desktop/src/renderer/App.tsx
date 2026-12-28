@@ -23,6 +23,7 @@ import { SkillsView } from './views/SkillsView';
 import { SchedulesView } from './views/SchedulesView';
 import { McpView } from './views/McpView';
 import { SettingsView } from './views/SettingsView';
+import { AboutView } from './views/AboutView';
 import { ApprovalModal } from './components/ApprovalModal';
 
 export interface UiAttachment {
@@ -766,6 +767,9 @@ export function App(): React.ReactElement {
         case '/settings':
           setView('settings');
           return;
+        case '/about':
+          setView('about');
+          return;
         case '/model':
           if (!rest) {
             toast('Usage: /model provider/model');
@@ -1007,6 +1011,13 @@ export function App(): React.ReactElement {
               }}
               theme={theme}
               onToggleTheme={(next) => changeTheme(next)}
+            />
+          ) : null}
+          {view === 'about' ? (
+            <AboutView
+              status={status}
+              profile={profile}
+              onReveal={(target) => void window.nero.revealPath(target)}
             />
           ) : null}
         </div>
